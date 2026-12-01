@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lending Desk</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="workspace">
+    <aside class="sidebar">
+      <a class="brand" href="#inventory"><span class="brand-mark" aria-hidden="true">L</span>Lending Desk</a>
+      <nav aria-label="Workspace">
+        <a href="#inventory" data-view="inventory" aria-current="page"><span aria-hidden="true">▦</span> Inventory</a>
+        <a href="#loans" data-view="loans"><span aria-hidden="true">⇄</span> Loans</a>
+        <a href="#members" data-view="members"><span aria-hidden="true">◎</span> Members</a>
+      </nav>
+    </aside>
+    <main>
+      <header class="page-header">
+        <div><h1 id="page-title">Inventory</h1><p id="subtitle">Manage equipment and check assets out to members.</p></div>
+        <button id="primary" class="button primary" type="button" disabled>Add equipment</button>
+      </header>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <section id="metrics" class="metrics" aria-label="Inventory totals"></section>
+      <section class="panel" aria-labelledby="table-title">
+        <div class="panel-bar">
+          <div><h2 id="table-title">Equipment</h2><p id="count" aria-live="polite"></p></div>
+          <div class="filters">
+            <label class="sr-only" for="search">Search current view</label>
+            <input id="search" type="search" placeholder="Search equipment" autocomplete="off">
+            <label class="sr-only" for="filter">Filter by status</label>
+            <select id="filter"></select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table><thead id="table-head"></thead><tbody id="table-body"></tbody></table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <form id="form">
+      <div class="dialog-heading">
+        <h2 id="dialog-title"></h2>
+        <button class="icon-button" id="close" type="button" aria-label="Close dialog">×</button>
+      </div>
+      <div id="fields"></div>
+      <p class="form-error" id="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button" id="cancel" type="button">Cancel</button>
+        <button class="button primary" id="submit" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

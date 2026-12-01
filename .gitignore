@@ -1,0 +1,4 @@
+/lendingdesk
+/*.sqlite
+/*.sqlite-*
+/node_modules/

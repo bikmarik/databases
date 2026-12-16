@@ -3,7 +3,8 @@
 !go.sum
 !main.go
 !postgres.go
-!import.go
+!samples.go
+!db/samples/*.sql
 !db/schema.sql
 !db/demo.sql
 !db/snapshot.sql
@@ -15,3 +16,4 @@ web/*
 !web/*.ts
 !web/*.html
 !web/*.css
+!web/schema.svg

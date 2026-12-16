@@ -26,13 +26,25 @@ containers if you run Docker Desktop on Windows.
 3. Open [Lending Desk](http://127.0.0.1:8080). Choose **Inventory**, **Loans**,
    or **Members**. Click the Lending Desk logo to return home.
 
-   On first startup, PostgreSQL loads six items, three members, and three loans.
-   [View the starter dataset](db/snapshot.sql).
+   New databases start empty. Restarting the app preserves your records.
 
 The app listens on your machine's loopback interface. The PostgreSQL container
 uses a Unix socket shared with the app.
 
+## Generate a sample dataset
+
+Click **Generate dataset** at the bottom of any screen. The app picks one
+of [10 ready-made datasets](db/samples/) at random and loads equipment,
+members, and loans together. Each dataset includes available equipment,
+open loans, overdue loans, and returns.
+
+If any records exist, the app asks before replacing them. Cancel to keep
+your data. Confirming replaces all three tables, including manual edits.
+The next selection in the same browser tab skips the last dataset.
+
 ## Check out and return equipment
+
+Generate a dataset or add an item and a member to the empty desk first.
 
 1. In **Inventory**, find an available item and click **Check out**.
 2. Select a member, set a due date, and click **Check out**.
@@ -45,8 +57,8 @@ referenced by loan history.
 
 ## Database schema
 
-On the homepage, click **View database schema** to see the tables, key
-columns, and relationships. Click a SQL filename to read the script locally.
+The homepage shows the database diagram below the three navigation buttons.
+It lists each table's columns and marks primary and foreign keys.
 
 ```mermaid
 erDiagram
@@ -80,8 +92,9 @@ loan per item where `returned_on` is null.
 - [Schema](db/schema.sql) defines the tables, keys, constraints, and indexes.
 - [Demo data](db/demo.sql) creates sample loans relative to the current date
   when you initialize a new database with `go run . -demo`.
-- [Snapshot](db/snapshot.sql) includes the schema and fixed starter records.
-  Docker runs it once when the data volume is empty.
+- [Snapshot](db/snapshot.sql) is an optional copy of the original schema
+  and records. To restore it, run it once in a new, empty database before
+  starting the app.
 
 ## Stop and restart the app
 
@@ -122,17 +135,15 @@ socket. On Linux, replace `/tmp` with the server's socket directory, commonly
     npm run build
     ```
 
-2. Set the connection URL. To set up the demo for the first time, create the
-   database and load the starter dataset.
+2. Set the connection URL and create an empty database.
 
     ```sh
     export DATABASE_URL='postgresql:///lendingdesk?host=/tmp&sslmode=disable'
     createdb --host=/tmp lendingdesk
-    psql -X -v ON_ERROR_STOP=1 "$DATABASE_URL" -f db/snapshot.sql
     ```
 
     If you already have a Lending Desk database, set the connection URL and
-    skip the database creation and SQL import commands.
+    skip the database creation command.
 
 3. Start the server and open [Lending Desk](http://127.0.0.1:8080).
 
@@ -147,26 +158,11 @@ restart the Go server. Go embeds the generated JavaScript and other web assets.
 
 Build the interface first. Set `DATABASE_URL` to a test database where your
 role can create schemas. Each PostgreSQL integration test creates and removes
-its own schema. Install a C toolchain for the race detector and a `sqlite3`
-CLI with JSON support for the SQLite import tests.
+its own schema. Install a C toolchain for the race detector.
 
 ```sh
 TEST_DATABASE_URL="$DATABASE_URL" go test -race -v ./...
 ```
-
-### Import a legacy SQLite database
-
-Use the native build and a `sqlite3` CLI with JSON support. Stop the old app
-and set `DATABASE_URL` to an empty PostgreSQL database. Keep any SQLite
-sidecar files beside the source database until the import completes.
-
-```sh
-go run . -import-sqlite ./lending.sqlite
-```
-
-Replace `./lending.sqlite` with the path to your SQLite file. The importer
-reads the source in read-only mode and preserves record IDs. After the import
-succeeds, start the app with `go run .`.
 
 ## Get help
 

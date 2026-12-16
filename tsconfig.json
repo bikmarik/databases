@@ -8,5 +8,5 @@
     "strict": true,
     "noEmitOnError": true
   },
-  "files": ["web/desk.ts"]
+  "files": ["web/desk.ts", "web/samples.ts"]
 }

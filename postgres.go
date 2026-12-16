@@ -77,6 +77,17 @@ func initializeDatabase(ctx context.Context, conn *sql.DB, demo bool) error {
 	return tx.Commit()
 }
 
+// deskHasRecords checks all three registers inside the caller's transaction.
+func deskHasRecords(ctx context.Context, tx *sql.Tx) (bool, error) {
+	var populated bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM equipment)
+		    OR EXISTS (SELECT 1 FROM members)
+		    OR EXISTS (SELECT 1 FROM loans)
+	`).Scan(&populated)
+	return populated, err
+}
+
 // snapshot reads all three views from one consistent PostgreSQL snapshot.
 func (db *database) snapshot(ctx context.Context) (desk, error) {
 	state := desk{

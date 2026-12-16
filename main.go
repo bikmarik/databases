@@ -24,7 +24,7 @@ import (
 	"github.com/lib/pq"
 )
 
-//go:embed web/index.html web/schema.html web/desk.css web/desk.js
+//go:embed web/index.html web/schema.html web/schema.svg web/desk.css web/desk.js web/samples.js
 var assets embed.FS
 
 type equipment struct {
@@ -70,8 +70,9 @@ type form struct {
 	DueOn       string `json:"dueOn"`
 }
 
-func readForm(w http.ResponseWriter, r *http.Request) (form, bool) {
-	var values form
+// readJSON decodes one bounded JSON request or sends an HTTP error.
+func readJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
+	var values T
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "Send the form as JSON.")
@@ -81,6 +82,15 @@ func readForm(w http.ResponseWriter, r *http.Request) (form, bool) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&values); err != nil || decoder.Decode(new(any)) != io.EOF {
 		writeError(w, http.StatusBadRequest, "Invalid form data.")
+		return values, false
+	}
+	return values, true
+}
+
+// readForm trims text fields after decoding a lending form.
+func readForm(w http.ResponseWriter, r *http.Request) (form, bool) {
+	values, ok := readJSON[form](w, r)
+	if !ok {
 		return values, false
 	}
 	values.Name = strings.TrimSpace(values.Name)
@@ -205,6 +215,7 @@ func (db *database) routes() http.Handler {
 	mux.HandleFunc("GET /db/schema.sql", sqlScript(schemaSQL))
 	mux.HandleFunc("GET /db/demo.sql", sqlScript(demoSQL))
 	mux.HandleFunc("GET /db/snapshot.sql", sqlScript(snapshotSQL))
+	mux.HandleFunc("POST /api/dataset", db.generateDataset)
 	mux.HandleFunc("GET /api/desk", func(w http.ResponseWriter, r *http.Request) {
 		state, err := db.snapshot(r.Context())
 		if err != nil {
@@ -254,22 +265,19 @@ func (db *database) routes() http.Handler {
 func main() {
 	port := flag.Int("port", 8080, "local HTTP port (0 selects a free port)")
 	demo := flag.Bool("demo", false, "seed sample records when initializing a new database")
-	legacyPath := flag.String("import-sqlite", "", "import a legacy SQLite file into empty PostgreSQL tables and exit")
 	flag.Parse()
 
-	if err := run(*port, *demo, *legacyPath); err != nil {
+	if err := run(*port, *demo); err != nil {
 		log.Print(err)
 		os.Exit(1)
 	}
 }
 
-func run(port int, demo bool, legacyPath string) error {
+// run initializes PostgreSQL and serves the local desk until the listener stops.
+func run(port int, demo bool) error {
 	dsn := os.Getenv("DATABASE_URL")
 	if strings.TrimSpace(dsn) == "" {
 		return errors.New("set DATABASE_URL to the Lending Desk PostgreSQL connection string")
-	}
-	if demo && legacyPath != "" {
-		return errors.New("choose either -demo or -import-sqlite")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -280,15 +288,6 @@ func run(port int, demo bool, legacyPath string) error {
 	}
 	defer db.Close()
 
-	if legacyPath != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := db.importSQLite(ctx, legacyPath); err != nil {
-			return err
-		}
-		log.Print("SQLite records imported into PostgreSQL.")
-		return nil
-	}
 	return serve(port, db.routes())
 }
 

@@ -427,3 +427,13 @@ filter.addEventListener("change", render);
 window.addEventListener("hashchange", navigate);
 navigate();
 void refresh().catch(() => {});
+
+/** Clear old filters and reload the registers after a sample replaces the data. */
+async function reloadDataset(): Promise<void> {
+  search.value = "";
+  filter.value = "";
+  showNotice();
+  await refresh();
+}
+
+window.addEventListener("datasetloaded", () => void reloadDataset().catch(() => {}));

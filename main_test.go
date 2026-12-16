@@ -48,6 +48,22 @@ func TestSQLRoutesServeOnlyBundledScriptsAsUTF8Text(t *testing.T) {
 	}
 }
 
+func TestHomepageDisplaysSchemaImageWithoutSchemaLink(t *testing.T) {
+	handler := (&database{}).routes()
+	page := httptest.NewRecorder()
+	handler.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(page.Body.String(), `src="/schema.svg"`) ||
+		strings.Contains(page.Body.String(), `href="/schema.`) {
+		t.Fatal("expected a schema image on the homepage without a schema link")
+	}
+
+	image := httptest.NewRecorder()
+	handler.ServeHTTP(image, httptest.NewRequest(http.MethodGet, "/schema.svg", nil))
+	if image.Code != http.StatusOK || image.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Fatalf("GET /schema.svg returned %d and %q", image.Code, image.Header().Get("Content-Type"))
+	}
+}
+
 func TestSchemaPageServesEmbeddedHTMLWithoutDatabase(t *testing.T) {
 	handler := (&database{}).routes()
 	response := httptest.NewRecorder()

@@ -6,6 +6,7 @@
   <title>Lending Desk</title>
   <link rel="stylesheet" href="/desk.css">
   <script type="module" src="/desk.js"></script>
+  <script type="module" src="/samples.js"></script>
 </head>
 <body>
   <!-- The home screen also works before the database finishes loading. -->
@@ -75,7 +76,7 @@
         <span>Members</span>
       </a>
     </nav>
-    <a class="schema-link" href="/schema.html">View database schema</a>
+    <img class="schema-image" src="/schema.svg" alt="Database schema. Each loan references one item and one member. Each item and member can have zero or more loans.">
   </main>
 
   <!-- The three registers share search, status filters and one editor. -->
@@ -119,6 +120,17 @@
       <p id="count" aria-live="polite"></p>
     </section>
   </main>
+
+  <!-- The same generator is available below every workspace. -->
+  <footer class="sample-tools">
+    <button class="button" type="button" id="generate">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 5h2c6 0 7 14 13 14h3m-4-4 4 4-4 4M3 19h2q3 0 5-4m4-6q2-4 5-4h2m-4-4 4 4-4 4"/>
+      </svg>
+      Generate dataset
+    </button>
+    <output id="sample-status" for="generate" aria-live="polite"></output>
+  </footer>
 
   <!-- Shared form for creating, editing and confirming changes. -->
   <dialog id="dialog" aria-labelledby="dialog-title">

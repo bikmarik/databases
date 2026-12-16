@@ -1,8 +1,6 @@
 services:
   db:
-    build:
-      context: .
-      target: database
+    image: postgres:18.7-alpine
     # Only the app and db share this Unix socket. PostgreSQL has no network interface.
     network_mode: none
     command: ["postgres", "-c", "listen_addresses="]

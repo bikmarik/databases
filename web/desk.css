@@ -14,6 +14,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body, h1, h2, p { margin: 0; }
+body { display: flex; flex-direction: column; min-height: 100svh; }
+main { flex: 1; }
 button, input, select { font: inherit; color: inherit; }
 button, select { cursor: pointer; }
 button:disabled { cursor: default; opacity: .58; }
@@ -35,16 +37,21 @@ button:disabled { cursor: default; opacity: .58; }
 
 /* Home navigation */
 .home {
-  min-height: 100svh;
   display: grid;
   align-content: center;
   justify-items: center;
-  padding: 48px 5%;
+  padding: 24px 5%;
   background: radial-gradient(ellipse at 50% 25%, #fafffa, transparent 75%), #f1f5f2;
 }
 .home h1 { display: flex; align-items: center; gap: 16px; font-size: clamp(36px, 5vw, 58px); letter-spacing: -.06em; }
 .home h1 svg { color: var(--accent); width: .94em; height: .94em; }
-.home p { margin: 15px 0 42px; font-size: 17px; color: var(--muted); line-height: 1.5; text-align: center; }
+.home p { margin: 12px 0 32px; font-size: 17px; color: var(--muted); line-height: 1.5; text-align: center; }
+/* Keep the generator below the content without covering table rows on short screens. */
+.sample-tools { padding: 12px 16px 22px; display: grid; justify-items: center; gap: 8px; }
+.home:not([hidden]) ~ .sample-tools { background: #f1f5f2; }
+.sample-tools .button { display: inline-flex; gap: 9px; align-items: center; color: var(--accent); }
+.sample-tools output { text-align: center; color: var(--muted); }
+.sample-tools output:empty { display: none; }
 .destinations { display: grid; width: min(940px, 100%); grid-template-columns: repeat(3, 1fr); gap: 22px; }
 .destinations a {
   background: white;
@@ -73,7 +80,16 @@ button:disabled { cursor: default; opacity: .58; }
 .destinations span { display: flex; align-items: center; justify-content: space-between; padding: 19px 13px 10px; font-size: 22px; font-weight: 650; letter-spacing: -.035em; }
 .destinations span::after { content: "→" / ""; font-weight: 400; font-size: 24px; }
 .destinations a:is(:hover, :focus-visible) { border-color: var(--accent); color: var(--accent); box-shadow: 0 5px 16px #163d3014; }
-.schema-link { margin-top: 40px; color: var(--accent); font-weight: 560; text-underline-offset: 4px; }
+/* The aspect ratios match the two layouts in schema.svg. */
+.schema-image {
+  display: block;
+  width: min(940px, 100%);
+  aspect-ratio: 940 / 286;
+  margin: 30px auto 0;
+  background: radial-gradient(#ceded6 1px, transparent 1px) 0 0 / 16px 16px, #eaf1ed;
+  border: 1px solid #d5dfd9;
+  border-radius: 20px;
+}
 @media (prefers-reduced-motion: no-preference) {
   .destinations a { transition: transform .18s, box-shadow .18s; }
   .destinations a:hover { transform: translateY(-4px); }
@@ -169,7 +185,7 @@ dialog::backdrop { background: #12281f70; }
   .destinations a { grid-template-columns: 34% 1fr; align-items: center; padding: 8px; border-radius: 16px; }
   .destinations svg { height: 90px; padding: 4px; }
   .destinations span { padding: 0 10px 0 16px; font-size: 20px; }
-  .schema-link { margin-top: 30px; }
+  .schema-image { max-width: 400px; aspect-ratio: 320 / 688; margin-top: 22px; }
   h1 { font-size: 28px; }
   .page-header { margin: 24px 0 18px; flex-wrap: wrap; }
   .metrics { width: 100%; justify-content: space-between; gap: 2px; }
@@ -181,38 +197,13 @@ dialog::backdrop { background: #12281f70; }
 
 /* Relationships between the three lending tables */
 .schema { padding-block: 42px; }
-.schema p, figcaption, .scripts { color: var(--muted); line-height: 1.6; }
+.schema p, .scripts { color: var(--muted); line-height: 1.6; }
 .schema p { margin-top: 10px; font-size: 16px; max-width: 84ch; }
-.schema figure { margin: 28px 0 20px; }
-.relations {
-  display: grid;
-  grid-template-columns: 1fr 10% 1.25fr 10% 1fr;
-  align-items: center;
-  padding: 32px;
-  background: radial-gradient(#d7dfdc 1px, transparent 1px) 0 0 / 16px 16px, #eef3f1;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-}
-.entity { border: 1px solid #becdc6; background: white; border-radius: 10px; overflow: hidden; }
-.entity h2 { background: var(--ink); color: white; padding: 12px 16px; font: bold 16px ui-monospace, monospace; }
-.entity.loans h2 { background: var(--accent); }
-.entity dl { display: grid; grid-template-columns: 1fr auto; margin: 0; font: 13px ui-monospace, monospace; }
-.entity dt, .entity dd { margin: 0; padding: 9px 14px; border-top: 1px solid #edf1ef; }
-.entity dd { padding-left: 0; text-align: right; color: var(--muted); }
-.entity b { color: var(--accent); font-size: 11px; }
-.relation { display: flex; padding: 4px; justify-content: space-between; color: var(--accent); border-bottom: 2px solid currentColor; font: bold 13px ui-monospace, monospace; }
-figcaption { margin-top: 10px; text-align: center; font-size: 13px; }
 .schema > h2 { margin-top: 32px; }
 .scripts { list-style: none; padding: 0; }
 .scripts li { border-top: 1px solid var(--line); padding-block: 12px; }
 .scripts a { display: inline-block; min-width: 148px; color: var(--accent); font: bold 14px ui-monospace, monospace; text-underline-offset: 3px; }
 
-/* Turn the diagram vertically on phones, retaining both cardinalities. */
-@media (max-width: 940px) {
-  .relations { grid-template-columns: 1fr; justify-items: center; padding: 16px; }
-  .entity { width: min(100%, 340px); }
-  .relation { flex-direction: column; border: 0; border-left: 2px solid; height: 58px; width: 0; padding: 2px 0; }
-  .relation span { padding-left: 6px; }
-  .entity dt, .entity dd { font-size: 12px; padding-right: 8px; }
+@media (max-width: 680px) {
   .scripts a { display: block; margin-bottom: 6px; }
 }

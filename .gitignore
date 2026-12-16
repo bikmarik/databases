@@ -2,3 +2,6 @@
 /*.sqlite
 /*.sqlite-*
 /node_modules/
+/dist/
+/.env
+/web/desk.js

@@ -1,36 +1,174 @@
 # Lending Desk
 
-A local equipment lending prototype for the DSBA Databases group project. Go serves the browser GUI and stores equipment, members, and loan history in SQLite. The GUI is written in TypeScript.
+Lending Desk tracks equipment, borrowers, and returns for a local DSBA
+Databases course demo. Go serves the TypeScript interface and stores loan
+history in PostgreSQL 18.
 
-## Run locally
+## Run with Docker
 
-Requires Go 1.25 or newer, CGO, a C compiler, and SQLite 3.35 or newer with development headers. On macOS, the Xcode Command Line Tools supply the compiler and SQLite SDK. The application has no Go module dependencies.
+You need Git and a running Docker engine with Docker Compose. Use Linux
+containers if you run Docker Desktop on Windows.
+[Install Docker Compose](https://docs.docker.com/compose/install/).
 
-```sh
-go run . -demo
+1. Clone the repository and enter the project directory.
+
+    ```sh
+    git clone https://github.com/bikmarik/databases.git
+    cd databases
+    ```
+
+2. Build and start the app and PostgreSQL 18.7.
+
+    ```sh
+    docker compose up --build -d --wait
+    ```
+
+3. Open [Lending Desk](http://127.0.0.1:8080). Choose **Inventory**, **Loans**,
+   or **Members**. Click the Lending Desk logo to return home.
+
+   On first startup, PostgreSQL loads six items, three members, and three loans.
+   [View the starter dataset](db/snapshot.sql).
+
+The app listens on your machine's loopback interface. The PostgreSQL container
+uses a Unix socket shared with the app.
+
+## Check out and return equipment
+
+1. In **Inventory**, find an available item and click **Check out**.
+2. Select a member, set a due date, and click **Check out**.
+3. In **Loans**, find the loan, click **Return**, then click **Confirm return**.
+
+Use **Members** to add and edit borrowers, and **Inventory** to add and edit
+equipment. To delete a record, use the button in its edit dialog. PostgreSQL
+prevents two open loans for the same item and protects equipment and members
+referenced by loan history.
+
+## Database schema
+
+On the homepage, click **View database schema** to see the tables, key
+columns, and relationships. Click a SQL filename to read the script locally.
+
+```mermaid
+erDiagram
+    equipment ||--o{ loans : "appears in"
+    members ||--o{ loans : "take out"
+    equipment {
+        bigint id PK
+        text name
+        text category
+        text tag
+    }
+    loans {
+        bigint id PK
+        bigint equipment_id FK
+        bigint member_id FK
+        date checked_out_on
+        date due_on
+        date returned_on "nullable"
+    }
+    members {
+        bigint id PK
+        text name
+        text email
+    }
 ```
 
-Open [Lending Desk](http://127.0.0.1:8080) in your browser. The demo flag seeds only a newly initialized database. To start with an empty database or use a different local port:
+Each loan references one item and one member. An item can have many loans
+over time. A partial unique index on `loans.equipment_id` allows only one
+loan per item where `returned_on` is null.
+
+- [Schema](db/schema.sql) defines the tables, keys, constraints, and indexes.
+- [Demo data](db/demo.sql) creates sample loans relative to the current date
+  when you initialize a new database with `go run . -demo`.
+- [Snapshot](db/snapshot.sql) includes the schema and fixed starter records.
+  Docker runs it once when the data volume is empty.
+
+## Stop and restart the app
+
+From the project directory, stop the containers and keep the data volume.
 
 ```sh
-go run . -db my-desk.sqlite -port 8081
+docker compose down
 ```
 
-## Use the desk
-
-- **Inventory** lets you add, search, edit, and check out tagged equipment.
-- **Members** lets you add and edit borrowers and inspect their open loan counts.
-- **Loans** shows active, overdue, and returned records. Select **Return** to close an active loan and make its asset available again.
-- **Delete** is available from the edit dialog. SQLite preserves loan history by blocking deletion of referenced members and assets.
-
-The data stays in the SQLite file selected by `-db` (default `lending.sqlite`). The server accepts connections on loopback and has no user accounts.
-
-## Edit the GUI
-
-The Go build embeds the compiled `web/app.js` so running the app does not require Node. After changing `web/app.ts`, regenerate the embedded file with the TypeScript compiler and restart the Go process.
+Start the containers again with your saved records.
 
 ```sh
-npx --yes --package typescript@6.0.3 tsc -p tsconfig.json
+docker compose up -d --wait
 ```
 
-`schema.sql` defines the constraints. The partial unique index makes checkout atomic and prevents two open loans for the same asset, including concurrent requests. Returning equipment updates its open loan in one statement. The desk reads the three views within one read transaction.
+## Troubleshoot Docker
+
+- If you use Colima on macOS, run `colima start` before using Compose.
+- If port 8080 is in use, add `LENDING_PORT=8081` to an `.env` file in the
+  project directory. Run `docker compose up -d --wait` and open
+  [Lending Desk on port 8081](http://127.0.0.1:8081).
+- If the app fails to start, check container status with `docker compose ps`
+  and read the startup logs with `docker compose logs app db`.
+- To inspect the running database, start a PostgreSQL shell with
+  `docker compose exec db psql -U lendingdesk -d lendingdesk`.
+
+## Develop without Docker
+
+These commands use Go 1.25 or newer, Node.js 24 with npm, and PostgreSQL 18
+with local Unix socket authentication. The example uses `/tmp` for the
+socket. On Linux, replace `/tmp` with the server's socket directory, commonly
+`/var/run/postgresql`.
+
+1. From the project directory, build the interface.
+
+    ```sh
+    npm ci
+    npm run build
+    ```
+
+2. Set the connection URL. To set up the demo for the first time, create the
+   database and load the starter dataset.
+
+    ```sh
+    export DATABASE_URL='postgresql:///lendingdesk?host=/tmp&sslmode=disable'
+    createdb --host=/tmp lendingdesk
+    psql -X -v ON_ERROR_STOP=1 "$DATABASE_URL" -f db/snapshot.sql
+    ```
+
+    If you already have a Lending Desk database, set the connection URL and
+    skip the database creation and SQL import commands.
+
+3. Start the server and open [Lending Desk](http://127.0.0.1:8080).
+
+    ```sh
+    go run .
+    ```
+
+After editing the [TypeScript interface](web/desk.ts), run `npm run build` and
+restart the Go server. Go embeds the generated JavaScript and other web assets.
+
+### Run tests
+
+Build the interface first. Set `DATABASE_URL` to a test database where your
+role can create schemas. Each PostgreSQL integration test creates and removes
+its own schema. Install a C toolchain for the race detector and a `sqlite3`
+CLI with JSON support for the SQLite import tests.
+
+```sh
+TEST_DATABASE_URL="$DATABASE_URL" go test -race -v ./...
+```
+
+### Import a legacy SQLite database
+
+Use the native build and a `sqlite3` CLI with JSON support. Stop the old app
+and set `DATABASE_URL` to an empty PostgreSQL database. Keep any SQLite
+sidecar files beside the source database until the import completes.
+
+```sh
+go run . -import-sqlite ./lending.sqlite
+```
+
+Replace `./lending.sqlite` with the path to your SQLite file. The importer
+reads the source in read-only mode and preserves record IDs. After the import
+succeeds, start the app with `go run .`.
+
+## Get help
+
+Report setup problems or bugs in
+[GitHub Issues](https://github.com/bikmarik/databases/issues).

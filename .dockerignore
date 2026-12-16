@@ -1,0 +1,17 @@
+*
+!go.mod
+!go.sum
+!main.go
+!postgres.go
+!import.go
+!db/schema.sql
+!db/demo.sql
+!db/snapshot.sql
+!package.json
+!package-lock.json
+!tsconfig.json
+!web/
+web/*
+!web/*.ts
+!web/*.html
+!web/*.css

@@ -1,0 +1,40 @@
+services:
+  db:
+    build:
+      context: .
+      target: database
+    # Only the app and db share this Unix socket. PostgreSQL has no network interface.
+    network_mode: none
+    command: ["postgres", "-c", "listen_addresses="]
+    environment:
+      POSTGRES_USER: lendingdesk
+      POSTGRES_DB: lendingdesk
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - data:/var/lib/postgresql
+      - socket:/var/run/postgresql
+    healthcheck:
+      # Wait for the final server, not the temporary one used by the image during setup.
+      test: ["CMD-SHELL", "test \"$$(cat /proc/1/comm)\" = postgres && pg_isready -U lendingdesk -d lendingdesk"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  app:
+    build:
+      context: .
+      target: app
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://lendingdesk@/lendingdesk?host=/var/run/postgresql&sslmode=disable
+    command: ["-port", "${LENDING_PORT:-8080}"]
+    ports:
+      - "127.0.0.1:${LENDING_PORT:-8080}:${LENDING_PORT:-8080}"
+    volumes:
+      - socket:/var/run/postgresql:ro
+
+volumes:
+  data:
+  socket:

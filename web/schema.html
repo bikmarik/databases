@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Database schema · Lending Desk</title>
+  <link rel="stylesheet" href="/desk.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="container">
+      <a class="brand" href="/#home" aria-label="Lending Desk home">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="currentColor"/>
+          <path d="m6 11 10-5 10 5-10 5zm0 5 10 5 10-5M6 21l10 5 10-5" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"/>
+        </svg>
+        Lending Desk
+      </a>
+      <nav aria-label="Workspace">
+        <a href="/#inventory">Inventory</a>
+        <a href="/#loans">Loans</a>
+        <a href="/#members">Members</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container schema">
+    <h1>Database schema</h1>
+    <p>Each loan connects one item to one member. Both can appear in many loans over time.</p>
+
+    <!-- The labels beside each connector show the number of related rows. -->
+    <figure>
+      <div class="relations">
+        <section class="entity">
+          <h2>equipment</h2>
+          <dl>
+            <dt>id <b>PK</b></dt><dd>bigint</dd>
+            <dt>name</dt><dd>text</dd>
+            <dt>category</dt><dd>text</dd>
+            <dt>tag</dt><dd>text</dd>
+          </dl>
+        </section>
+        <div class="relation" aria-label="One item to zero or more loans"><span>1</span><span>0..*</span></div>
+        <section class="entity loans">
+          <h2>loans</h2>
+          <dl>
+            <dt>id <b>PK</b></dt><dd>bigint</dd>
+            <dt>equipment_id <b>FK</b></dt><dd>bigint</dd>
+            <dt>member_id <b>FK</b></dt><dd>bigint</dd>
+            <dt>checked_out_on</dt><dd>date</dd>
+            <dt>due_on</dt><dd>date</dd>
+            <dt>returned_on</dt><dd>date or null</dd>
+          </dl>
+        </section>
+        <div class="relation" aria-label="Zero or more loans to one member"><span>0..*</span><span>1</span></div>
+        <section class="entity">
+          <h2>members</h2>
+          <dl>
+            <dt>id <b>PK</b></dt><dd>bigint</dd>
+            <dt>name</dt><dd>text</dd>
+            <dt>email</dt><dd>text</dd>
+          </dl>
+        </section>
+      </div>
+      <figcaption>PK = primary key · FK = foreign key · 0..* = zero or more</figcaption>
+    </figure>
+
+    <!-- Explain the business rules that aren't visible in the relationships. -->
+    <p>A loan stays open while <code>returned_on</code> is null. A unique index allows only one open loan per item.
+      A member can borrow several items at once.</p>
+    <h2>SQL files</h2>
+    <ul class="scripts">
+      <li><a href="/db/schema.sql">schema.sql</a>Tables, keys, constraints, and indexes</li>
+      <li><a href="/db/demo.sql">demo.sql</a>Sample records with dates relative to today</li>
+      <li><a href="/db/snapshot.sql">snapshot.sql</a>Complete schema and starter records used by Docker</li>
+    </ul>
+  </main>
+</body>
+</html>

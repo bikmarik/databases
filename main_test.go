@@ -2,26 +2,78 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
+func TestSQLRoutesServeOnlyBundledScriptsAsUTF8Text(t *testing.T) {
+	handler := (&database{}).routes()
+	for _, tt := range []struct {
+		path string
+		body string
+	}{
+		{"/db/schema.sql", schemaSQL},
+		{"/db/demo.sql", demoSQL},
+		{"/db/snapshot.sql", snapshotSQL},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, tt.path, nil))
+			if response.Code != http.StatusOK {
+				t.Fatalf("GET %s returned %d, want 200", tt.path, response.Code)
+			}
+			if contentType := response.Header().Get("Content-Type"); contentType != "text/plain; charset=utf-8" {
+				t.Errorf("Content-Type is %q, want UTF-8 plain text", contentType)
+			}
+			if response.Body.String() != tt.body {
+				t.Error("response does not match the bundled SQL script")
+			}
+		})
+	}
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/db/private.sql", nil))
+	if response.Code != http.StatusNotFound {
+		t.Errorf("GET /db/private.sql returned %d, want 404", response.Code)
+	}
+}
+
+func TestSchemaPageServesEmbeddedHTMLWithoutDatabase(t *testing.T) {
+	handler := (&database{}).routes()
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/schema.html", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET /schema.html returned %d, want 200", response.Code)
+	}
+	if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/html") {
+		t.Errorf("Content-Type is %q, want HTML", contentType)
+	}
+}
+
 func TestDeskWorkflow(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "workflow.sqlite")
-	db, err := openDatabase(path, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	path := postgresTestURL(t, ctx)
+	db, err := openDatabase(ctx, path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.close() })
+	defer db.Close()
 	handler := db.routes()
 
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -47,28 +99,45 @@ func TestDeskWorkflow(t *testing.T) {
 	}
 
 	page := expect(200, "GET", "/", "")
-	script := expect(200, "GET", "/app.js", "")
-	expect(200, "GET", "/style.css", "")
+	script := expect(200, "GET", "/desk.js", "")
+	expect(200, "GET", "/desk.css", "")
 	if !bytes.Contains(page.Body.Bytes(), []byte("Lending Desk")) ||
 		!bytes.Contains(script.Body.Bytes(), []byte("function checkout")) {
 		t.Fatal("embedded GUI files did not contain the expected application")
 	}
 
+	create := func(path, body string) int64 {
+		t.Helper()
+		var result struct{ ID int64 }
+		response := expect(200, "POST", path, body)
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.ID <= 0 {
+			t.Fatalf("invalid create response: %s (%v)", response.Body, err)
+		}
+		return result.ID
+	}
 	initial := readDesk()
 	if len(initial.Equipment) != 6 || len(initial.Members) != 3 || len(initial.Loans) != 3 {
 		t.Fatalf("unexpected demo counts: %+v", initial)
 	}
-	expect(200, "POST", "/api/members", `{"name":"Test Member","email":"test@example.test"}`)
+	memberID := create("/api/members", `{"name":"Test Member","email":"test@example.test"}`)
+	memberPath := fmt.Sprintf("/api/members/%d", memberID)
 	expect(409, "POST", "/api/members", `{"name":"Duplicate","email":"TEST@EXAMPLE.TEST"}`)
-	expect(200, "PUT", "/api/members/4", `{"name":"Test Updated","email":"test@example.test"}`)
-	expect(200, "POST", "/api/equipment", `{"name":"Test Kit","category":"Audio","tag":"TEST-001"}`)
+	expect(200, "PUT", memberPath, `{"name":"Test Updated","email":"test@example.test"}`)
+	assetID := create("/api/equipment", `{"name":"Test Kit","category":"Audio","tag":"TEST-001"}`)
+	assetPath := fmt.Sprintf("/api/equipment/%d", assetID)
 	expect(409, "POST", "/api/equipment", `{"name":"Duplicate","category":"Audio","tag":"test-001"}`)
-	expect(200, "PUT", "/api/equipment/7", `{"name":"Updated Kit","category":"Audio","tag":"TEST-002"}`)
-	expect(400, "POST", "/api/loans", `{"equipmentId":7,"memberId":4,"dueOn":"2026-02-30"}`)
-	expect(400, "POST", "/api/loans", `{"equipmentId":7,"memberId":4,"dueOn":"1900-01-01"}`)
-	expect(409, "POST", "/api/loans", `{"equipmentId":7,"memberId":100,"dueOn":"9999-12-31"}`)
+	expect(200, "PUT", assetPath, `{"name":"Updated Kit","category":"Audio","tag":"TEST-002"}`)
+	loanForm := func(member int64, due string) string {
+		return fmt.Sprintf(`{"equipmentId":%d,"memberId":%d,"dueOn":%q}`, assetID, member, due)
+	}
+	expect(400, "POST", "/api/loans", loanForm(memberID, "2026-02-30"))
+	past := expect(400, "POST", "/api/loans", loanForm(memberID, "1900-01-01"))
+	if !strings.Contains(past.Body.String(), "today or later") {
+		t.Fatalf("past due-date message: %s", past.Body)
+	}
+	expect(409, "POST", "/api/loans", loanForm(100, "9999-12-31"))
 
-	originReq := httptest.NewRequest("DELETE", "/api/equipment/7", nil)
+	originReq := httptest.NewRequest("DELETE", assetPath, nil)
 	originReq.Header.Set("Origin", "http://example.test")
 	originResponse := httptest.NewRecorder()
 	handler.ServeHTTP(originResponse, originReq)
@@ -77,17 +146,17 @@ func TestDeskWorkflow(t *testing.T) {
 	}
 
 	// Open a second connection so the constraint is tested across independent writers.
-	other, err := openDatabase(path, false)
+	other, err := openDatabase(ctx, path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.close()
-	checkout := `{"equipmentId":7,"memberId":4,"dueOn":"9999-12-31"}`
+	defer other.Close()
+	checkout := loanForm(memberID, initial.Today)
 	responses := make(chan int, 2)
 	for _, writer := range []http.Handler{handler, other.routes()} {
 		go func(writer http.Handler) {
 			recorder := httptest.NewRecorder()
-			req := httptest.NewRequest("POST", "/api/loans", strings.NewReader(checkout))
+			req := httptest.NewRequestWithContext(ctx, "POST", "/api/loans", strings.NewReader(checkout))
 			req.Header.Set("Content-Type", "application/json")
 			writer.ServeHTTP(recorder, req)
 			responses <- recorder.Code
@@ -100,23 +169,29 @@ func TestDeskWorkflow(t *testing.T) {
 		t.Fatalf("simultaneous checkouts returned %v", counts)
 	}
 
-	expect(409, "DELETE", "/api/equipment/7", "")
-	expect(409, "DELETE", "/api/members/4", "")
-	expect(200, "POST", "/api/loans/4/return", "")
-	expect(404, "POST", "/api/loans/4/return", "")
-	expect(409, "DELETE", "/api/equipment/7", "")
-	expect(200, "POST", "/api/equipment", `{"name":"Temporary","category":"Audio","tag":"TEMP"}`)
-	expect(200, "DELETE", "/api/equipment/8", "")
-	expect(404, "DELETE", "/api/equipment/8", "")
-	expect(200, "POST", "/api/members", `{"name":"Temporary","email":"temp@example.test"}`)
-	expect(200, "DELETE", "/api/members/5", "")
+	var loanID int64
+	if err := db.QueryRowContext(ctx, "SELECT id FROM loans WHERE equipment_id = $1", assetID).Scan(&loanID); err != nil {
+		t.Fatal(err)
+	}
+	returnPath := fmt.Sprintf("/api/loans/%d/return", loanID)
+	expect(409, "DELETE", assetPath, "")
+	expect(409, "DELETE", memberPath, "")
+	expect(200, "POST", returnPath, "")
+	expect(404, "POST", returnPath, "")
+	expect(409, "DELETE", assetPath, "")
+	tempAsset := create("/api/equipment", `{"name":"Temporary","category":"Audio","tag":"TEMP"}`)
+	tempAssetPath := fmt.Sprintf("/api/equipment/%d", tempAsset)
+	expect(200, "DELETE", tempAssetPath, "")
+	expect(404, "DELETE", tempAssetPath, "")
+	tempMember := create("/api/members", `{"name":"Temporary","email":"temp@example.test"}`)
+	expect(200, "DELETE", fmt.Sprintf("/api/members/%d", tempMember), "")
 
-	reopened, err := openDatabase(path, true)
+	reopened, err := openDatabase(ctx, path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.close()
-	state, err := reopened.snapshot()
+	defer reopened.Close()
+	state, err := reopened.snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,21 +199,50 @@ func TestDeskWorkflow(t *testing.T) {
 		t.Fatalf("unexpected counts after reopening: %+v", state)
 	}
 	for _, asset := range state.Equipment {
-		if asset.ID == 7 && (asset.Name != "Updated Kit" || asset.Status != "Available") {
+		if asset.ID == assetID && (asset.Name != "Updated Kit" || asset.Status != "Available") {
 			t.Fatalf("unexpected saved asset: %+v", asset)
 		}
 	}
 	for _, record := range state.Loans {
-		if record.ID == 4 && (record.Member != "Test Updated" || record.Status != "Returned") {
+		if record.ID == loanID && (record.Member != "Test Updated" || record.Status != "Returned") {
 			t.Fatalf("unexpected saved loan: %+v", record)
 		}
 	}
-	integrity, err := reopened.query("PRAGMA integrity_check")
-	if err != nil || len(integrity) != 1 || integrity[0][0] != "ok" {
-		t.Fatalf("SQLite integrity check: %v, %v", integrity, err)
+}
+
+func postgresTestURL(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set TEST_DATABASE_URL to run PostgreSQL integration tests")
 	}
-	violations, err := reopened.query("PRAGMA foreign_key_check")
-	if err != nil || len(violations) != 0 {
-		t.Fatalf("SQLite foreign key check: %v, %v", violations, err)
+	target, err := url.Parse(dsn)
+	if err != nil || (target.Scheme != "postgres" && target.Scheme != "postgresql") {
+		t.Fatal("TEST_DATABASE_URL must be a PostgreSQL connection URL")
 	}
+	conn, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("lendingdesk_test_%x", suffix)
+	if _, err := conn.ExecContext(ctx, "CREATE SCHEMA "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := conn.ExecContext(ctx, "DROP SCHEMA "+name+" CASCADE"); err != nil {
+			t.Error(err)
+		}
+	})
+	query := target.Query()
+	query.Set("search_path", name)
+	target.RawQuery = query.Encode()
+	return target.String()
 }

@@ -4,42 +4,123 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lending Desk</title>
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="stylesheet" href="/desk.css">
+  <script type="module" src="/desk.js"></script>
 </head>
 <body>
-  <div class="workspace">
-    <aside class="sidebar">
-      <a class="brand" href="#inventory"><span class="brand-mark" aria-hidden="true">L</span>Lending Desk</a>
+  <!-- The home screen also works before the database finishes loading. -->
+  <main class="home" id="home">
+    <h1>
+      <svg width="48" height="48" viewBox="0 0 32 32" aria-hidden="true">
+        <g id="mark">
+          <rect width="32" height="32" rx="8" fill="currentColor"/>
+          <path d="m6 11 10-5 10 5-10 5zm0 5 10 5 10-5M6 21l10 5 10-5" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"/>
+        </g>
+      </svg>
+      Lending Desk
+    </h1>
+    <p>Check out equipment, see who has it, and track returns.</p>
+    <nav class="destinations" aria-label="Open a workspace">
+      <a href="#inventory">
+        <svg viewBox="0 0 180 128" aria-hidden="true">
+          <ellipse cx="92" cy="111" rx="62" ry="5" fill="#b3daca" stroke="none"/>
+          <g transform="rotate(-8 90 65)">
+            <rect x="44" y="28" width="18" height="12" rx="3" fill="#72c4a4"/>
+            <path d="M37 36h31l6-12h34l7 12h26q8 0 8 8v49q0 8-8 8H37q-8 0-8-8V44q0-8 8-8Z" fill="#fffdf3"/>
+            <path d="M29 54h120v36H29z" fill="#60b894"/>
+            <path d="M38 61v22m6-22v22m6-22v22M85 31h12"/>
+            <circle cx="95" cy="70" r="32" fill="#e1f4eb"/>
+            <circle cx="95" cy="70" r="24" fill="#1e5c52"/>
+            <circle cx="95" cy="70" r="15" fill="#132f34"/>
+            <path d="M80 68q2-12 14-14" stroke="white"/>
+            <circle cx="101" cy="75" r="3" fill="white" stroke="none"/>
+            <rect x="126" y="42" width="13" height="6" rx="2" fill="#fabc62"/>
+          </g>
+          <path d="M17 37h-7m10-8-5-6m14 2v-8"/>
+        </svg>
+        <span>Inventory</span>
+      </a>
+      <a href="#loans">
+        <svg viewBox="0 0 180 128" aria-hidden="true">
+          <ellipse cx="93" cy="111" rx="61" ry="5" fill="#f2d5a5" stroke="none"/>
+          <g transform="rotate(6 85 60)">
+            <rect x="34" y="21" width="103" height="83" rx="9" fill="#fffdf4"/>
+            <path d="M34 46V30q0-9 9-9h85q9 0 9 9v16Z" fill="#f5a244"/>
+            <path d="M54 15v15m31-15v15m31-15v15" stroke-width="5"/>
+            <path d="M50 60h8m12 0h8m12 0h8m12 0h8M50 74h8m12 0h8M50 88h8m12 0h8" stroke-width="4"/>
+          </g>
+          <circle cx="124" cy="82" r="30" fill="#ffca70"/>
+          <circle cx="124" cy="82" r="23" fill="#fffdf4"/>
+          <path d="M124 66v16l11 6M149 27l6-5m-2 14h8"/>
+        </svg>
+        <span>Loans</span>
+      </a>
+      <a href="#members">
+        <svg viewBox="0 0 180 128" aria-hidden="true">
+          <ellipse cx="91" cy="111" rx="64" ry="5" fill="#c6ceee" stroke="none"/>
+          <g transform="rotate(10 93 66)">
+            <rect x="47" y="19" width="104" height="74" rx="9" fill="#a5a9ee"/>
+            <path d="M47 32h104v11H47z" fill="#6668b7"/>
+          </g>
+          <g transform="rotate(-8 81 72)">
+            <rect x="25" y="34" width="116" height="72" rx="9" fill="#fffef7"/>
+            <rect x="35" y="45" width="43" height="49" rx="5" fill="#d2d7fe"/>
+            <circle cx="56" cy="62" r="10" fill="#ffcd9a"/>
+            <path d="M46 63q-4-16 10-15 12 0 11 14-7-1-11-7-2 7-10 8Z" fill="#253b52"/>
+            <path d="M40 94v-4a16 16 0 0 1 32 0v4Z" fill="#8688dc"/>
+            <path d="M90 55h37M90 65h24m-23 23v-9m5 9v-9m7 9v-9m4 9v-9m6 9v-9m8 9v-9m5 9v-9"/>
+          </g>
+          <path d="M28 23h-9m14-7-4-7m-8 23-5 3"/>
+        </svg>
+        <span>Members</span>
+      </a>
+    </nav>
+    <a class="schema-link" href="/schema.html">View database schema</a>
+  </main>
+
+  <!-- The three registers share search, status filters and one editor. -->
+  <header class="masthead" id="masthead" hidden>
+    <div class="container">
+      <a class="brand" href="#home" aria-label="Lending Desk home">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <use href="#mark"/>
+        </svg>
+        Lending Desk
+      </a>
       <nav aria-label="Workspace">
-        <a href="#inventory" data-view="inventory" aria-current="page"><span aria-hidden="true">▦</span> Inventory</a>
-        <a href="#loans" data-view="loans"><span aria-hidden="true">⇄</span> Loans</a>
-        <a href="#members" data-view="members"><span aria-hidden="true">◎</span> Members</a>
+        <a href="#inventory" data-view="inventory">Inventory</a>
+        <a href="#loans" data-view="loans">Loans</a>
+        <a href="#members" data-view="members">Members</a>
       </nav>
-    </aside>
-    <main>
-      <header class="page-header">
-        <div><h1 id="page-title">Inventory</h1><p id="subtitle">Manage equipment and check assets out to members.</p></div>
-        <button id="primary" class="button primary" type="button" disabled>Add equipment</button>
-      </header>
-      <div id="notice" class="notice" role="status" hidden></div>
-      <section id="metrics" class="metrics" aria-label="Inventory totals"></section>
-      <section class="panel" aria-labelledby="table-title">
-        <div class="panel-bar">
-          <div><h2 id="table-title">Equipment</h2><p id="count" aria-live="polite"></p></div>
-          <div class="filters">
-            <label class="sr-only" for="search">Search current view</label>
-            <input id="search" type="search" placeholder="Search equipment" autocomplete="off">
-            <label class="sr-only" for="filter">Filter by status</label>
-            <select id="filter"></select>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table><thead id="table-head"></thead><tbody id="table-body"></tbody></table>
-        </div>
-      </section>
-    </main>
-  </div>
+    </div>
+  </header>
+  <main class="container" id="register" hidden>
+    <header class="page-header">
+      <h1 id="page-title">Inventory</h1>
+      <button id="primary" class="button primary" type="button" disabled>Add equipment</button>
+    </header>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section aria-labelledby="page-title">
+      <div class="toolbar">
+        <div id="metrics" class="metrics" role="group" aria-label="Filter equipment by status"></div>
+        <label class="sr-only" for="filter">Filter by status</label>
+        <select id="filter" hidden></select>
+        <label class="search">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+          </svg>
+          <span class="sr-only">Search current view</span>
+          <input id="search" type="search" placeholder="Search equipment" autocomplete="off">
+        </label>
+      </div>
+      <div class="table-wrap">
+        <table aria-labelledby="page-title"><thead id="table-head"></thead><tbody id="table-body"></tbody></table>
+      </div>
+      <p id="count" aria-live="polite"></p>
+    </section>
+  </main>
+
+  <!-- Shared form for creating, editing and confirming changes. -->
   <dialog id="dialog" aria-labelledby="dialog-title">
     <form id="form">
       <div class="dialog-heading">

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -18,15 +20,11 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lib/pq"
 )
 
-//go:embed schema.sql
-var schemaSQL string
-
-//go:embed demo.sql
-var demoSQL string
-
-//go:embed web/index.html web/style.css web/app.js
+//go:embed web/index.html web/schema.html web/desk.css web/desk.js
 var assets embed.FS
 
 type equipment struct {
@@ -60,82 +58,6 @@ type desk struct {
 	Equipment []equipment `json:"equipment"`
 	Members   []member    `json:"members"`
 	Loans     []loan      `json:"loans"`
-}
-
-func (db *database) snapshot() (desk, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	state := desk{
-		Equipment: make([]equipment, 0), Members: make([]member, 0), Loans: make([]loan, 0),
-	}
-	if err := db.script("BEGIN"); err != nil {
-		return state, err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = db.script("ROLLBACK")
-		}
-	}()
-
-	clock, err := db.query("SELECT date('now', 'localtime')")
-	if err != nil {
-		return state, err
-	}
-	state.Today = clock[0][0].(string)
-
-	items, err := db.query(`
-        SELECT e.id, e.name, e.category, e.tag, CASE
-            WHEN l.id IS NULL THEN 'Available'
-            WHEN l.due_on < ? THEN 'Overdue'
-            ELSE 'On loan' END
-        FROM equipment AS e
-        LEFT JOIN loans AS l ON l.equipment_id = e.id AND l.returned_on IS NULL
-        ORDER BY e.name COLLATE NOCASE, e.id`, state.Today)
-	if err != nil {
-		return state, err
-	}
-	for _, row := range items {
-		state.Equipment = append(state.Equipment, equipment{
-			row[0].(int64), row[1].(string), row[2].(string), row[3].(string), row[4].(string),
-		})
-	}
-
-	people, err := db.query(`
-        SELECT m.id, m.name, m.email, COUNT(l.id)
-        FROM members AS m
-        LEFT JOIN loans AS l ON l.member_id = m.id AND l.returned_on IS NULL
-        GROUP BY m.id
-        ORDER BY m.name COLLATE NOCASE, m.id`)
-	if err != nil {
-		return state, err
-	}
-	for _, row := range people {
-		state.Members = append(state.Members, member{row[0].(int64), row[1].(string), row[2].(string), row[3].(int64)})
-	}
-
-	records, err := db.query(`
-        SELECT l.id, e.name, e.tag, m.name, l.checked_out_on, l.due_on,
-            COALESCE(l.returned_on, ''),
-            CASE WHEN l.returned_on IS NOT NULL THEN 'Returned'
-                 WHEN l.due_on < ? THEN 'Overdue'
-                 ELSE 'On loan' END
-        FROM loans AS l
-        JOIN equipment AS e ON e.id = l.equipment_id
-        JOIN members AS m ON m.id = l.member_id
-        ORDER BY l.returned_on IS NOT NULL, l.due_on, l.id DESC`, state.Today)
-	if err != nil {
-		return state, err
-	}
-	for _, row := range records {
-		state.Loans = append(state.Loans, loan{
-			row[0].(int64), row[1].(string), row[2].(string), row[3].(string),
-			row[4].(string), row[5].(string), row[6].(string), row[7].(string),
-		})
-	}
-	err = db.script("COMMIT")
-	committed = err == nil
-	return state, err
 }
 
 type form struct {
@@ -186,19 +108,26 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
 }
 
-func (db *database) mutate(w http.ResponseWriter, sql string, missing, conflict string, args ...any) {
-	db.mu.Lock()
-	rows, err := db.query(sql, args...)
-	db.mu.Unlock()
+func (db *database) mutate(w http.ResponseWriter, r *http.Request, query, missing, conflict string, args ...any) {
+	var id int64
+	err := db.QueryRowContext(r.Context(), query, args...).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, missing)
+		return
+	}
 	if err != nil {
-		var problem *sqliteError
+		var problem *pq.Error
 		if errors.As(err, &problem) {
-			switch problem.code {
-			case 2067, 787, 1811: // UNIQUE, FOREIGN KEY, or SQLite's RESTRICT action.
+			switch problem.Code {
+			case "23505", "23503", "23001": // Unique, foreign key, or restrict violation.
 				writeError(w, http.StatusConflict, conflict)
 				return
-			case 275: // CHECK
-				writeError(w, http.StatusBadRequest, "The values violate a database constraint.")
+			case "23514": // Check violation.
+				message := "The values violate a database constraint."
+				if problem.Constraint == "loan_due_date" {
+					message = "The due date must be today or later."
+				}
+				writeError(w, http.StatusBadRequest, message)
 				return
 			}
 		}
@@ -206,11 +135,7 @@ func (db *database) mutate(w http.ResponseWriter, sql string, missing, conflict 
 		writeError(w, http.StatusInternalServerError, "Could not save your change.")
 		return
 	}
-	if len(rows) == 0 {
-		writeError(w, http.StatusNotFound, missing)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]int64{"id": rows[0][0].(int64)})
+	writeJSON(w, http.StatusOK, map[string]int64{"id": id})
 }
 
 func assetArgs(values form) ([]any, bool) {
@@ -236,18 +161,18 @@ func (db *database) resource(mux *http.ServeMux, path, insert, update, remove, d
 			return
 		}
 		if r.Method == http.MethodPost {
-			db.mutate(w, insert, "", duplicate, args...)
+			db.mutate(w, r, insert, "", duplicate, args...)
 			return
 		}
 		if id, ok := pathID(w, r); ok {
-			db.mutate(w, update, "This record no longer exists.", duplicate, append(args, id)...)
+			db.mutate(w, r, update, "This record no longer exists.", duplicate, append(args, id)...)
 		}
 	}
 	mux.HandleFunc("POST "+path, save)
 	mux.HandleFunc("PUT "+path+"/{id}", save)
 	mux.HandleFunc("DELETE "+path+"/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if id, ok := pathID(w, r); ok {
-			db.mutate(w, remove, "This record no longer exists.", "Loan history references this record.", id)
+			db.mutate(w, r, remove, "This record no longer exists.", "Loan history references this record.", id)
 		}
 	})
 }
@@ -261,6 +186,15 @@ func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
+// sqlScript serves a bundled SQL script as plain text with GET and HEAD support.
+func sqlScript(script string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(script))
+	}
+}
+
+// routes serves the embedded GUI and SQL files alongside the lending API.
 func (db *database) routes() http.Handler {
 	mux := http.NewServeMux()
 	web, err := fs.Sub(assets, "web")
@@ -268,8 +202,11 @@ func (db *database) routes() http.Handler {
 		panic(err)
 	}
 	mux.Handle("GET /", http.FileServer(http.FS(web)))
-	mux.HandleFunc("GET /api/desk", func(w http.ResponseWriter, _ *http.Request) {
-		state, err := db.snapshot()
+	mux.HandleFunc("GET /db/schema.sql", sqlScript(schemaSQL))
+	mux.HandleFunc("GET /db/demo.sql", sqlScript(demoSQL))
+	mux.HandleFunc("GET /db/snapshot.sql", sqlScript(snapshotSQL))
+	mux.HandleFunc("GET /api/desk", func(w http.ResponseWriter, r *http.Request) {
+		state, err := db.snapshot(r.Context())
 		if err != nil {
 			log.Printf("database read: %v", err)
 			writeError(w, http.StatusInternalServerError, "Could not load the lending desk.")
@@ -278,14 +215,14 @@ func (db *database) routes() http.Handler {
 		writeJSON(w, http.StatusOK, state)
 	})
 	db.resource(mux, "/api/equipment",
-		"INSERT INTO equipment (name, category, tag) VALUES (?, ?, ?) RETURNING id",
-		"UPDATE equipment SET name = ?, category = ?, tag = ? WHERE id = ? RETURNING id",
-		"DELETE FROM equipment WHERE id = ? RETURNING id",
+		"INSERT INTO equipment (name, category, tag) VALUES ($1, $2, $3) RETURNING id",
+		"UPDATE equipment SET name = $1, category = $2, tag = $3 WHERE id = $4 RETURNING id",
+		"DELETE FROM equipment WHERE id = $1 RETURNING id",
 		"That asset tag is already in use.", assetArgs)
 	db.resource(mux, "/api/members",
-		"INSERT INTO members (name, email) VALUES (?, ?) RETURNING id",
-		"UPDATE members SET name = ?, email = ? WHERE id = ? RETURNING id",
-		"DELETE FROM members WHERE id = ? RETURNING id",
+		"INSERT INTO members (name, email) VALUES ($1, $2) RETURNING id",
+		"UPDATE members SET name = $1, email = $2 WHERE id = $3 RETURNING id",
+		"DELETE FROM members WHERE id = $1 RETURNING id",
 		"That email is already in use.", memberArgs)
 
 	mux.HandleFunc("POST /api/loans", func(w http.ResponseWriter, r *http.Request) {
@@ -293,25 +230,21 @@ func (db *database) routes() http.Handler {
 		if !ok {
 			return
 		}
-		if _, err := time.Parse(time.DateOnly, values.DueOn); err != nil ||
+		if due, err := time.Parse(time.DateOnly, values.DueOn); err != nil || due.Year() == 0 ||
 			values.EquipmentID <= 0 || values.MemberID <= 0 {
 			writeError(w, http.StatusBadRequest, "Select an asset, a member, and a valid due date.")
 			return
 		}
-		if values.DueOn < time.Now().Format(time.DateOnly) {
-			writeError(w, http.StatusBadRequest, "The due date must be today or later.")
-			return
-		}
-		db.mutate(w, `
+		db.mutate(w, r, `
             INSERT INTO loans (equipment_id, member_id, due_on)
-			VALUES (?, ?, ?) RETURNING id`, "",
+			VALUES ($1, $2, $3::text::date) RETURNING id`, "",
 			"The equipment is already checked out, or the asset or member was removed.",
 			values.EquipmentID, values.MemberID, values.DueOn)
 	})
 	mux.HandleFunc("POST /api/loans/{id}/return", func(w http.ResponseWriter, r *http.Request) {
 		if id, ok := pathID(w, r); ok {
-			db.mutate(w, `UPDATE loans SET returned_on = date('now', 'localtime')
-                WHERE id = ? AND returned_on IS NULL RETURNING id`,
+			db.mutate(w, r, `UPDATE loans SET returned_on = CURRENT_DATE
+                WHERE id = $1 AND returned_on IS NULL RETURNING id`,
 				"This open loan no longer exists.", "Could not return this asset.", id)
 		}
 	})
@@ -320,31 +253,61 @@ func (db *database) routes() http.Handler {
 
 func main() {
 	port := flag.Int("port", 8080, "local HTTP port (0 selects a free port)")
-	path := flag.String("db", "lending.sqlite", "path to the SQLite database")
 	demo := flag.Bool("demo", false, "seed sample records when initializing a new database")
+	legacyPath := flag.String("import-sqlite", "", "import a legacy SQLite file into empty PostgreSQL tables and exit")
 	flag.Parse()
 
-	if err := serve(*port, *path, *demo); err != nil {
+	if err := run(*port, *demo, *legacyPath); err != nil {
 		log.Print(err)
 		os.Exit(1)
 	}
 }
 
-func serve(port int, path string, demo bool) error {
-	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+func run(port int, demo bool, legacyPath string) error {
+	dsn := os.Getenv("DATABASE_URL")
+	if strings.TrimSpace(dsn) == "" {
+		return errors.New("set DATABASE_URL to the Lending Desk PostgreSQL connection string")
+	}
+	if demo && legacyPath != "" {
+		return errors.New("choose either -demo or -import-sqlite")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	db, err := openDatabase(ctx, dsn, demo)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("open PostgreSQL database: %w", err)
+	}
+	defer db.Close()
+
+	if legacyPath != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := db.importSQLite(ctx, legacyPath); err != nil {
+			return err
+		}
+		log.Print("SQLite records imported into PostgreSQL.")
+		return nil
+	}
+	return serve(port, db.routes())
+}
+
+// serve listens on loopback or the container interface and accepts only local host names.
+func serve(port int, routes http.Handler) error {
+	host := "127.0.0.1"
+	if os.Getenv("LENDING_CONTAINER") == "1" {
+		// Docker forwards the published loopback port to the container's network interface.
+		host = "0.0.0.0"
+	}
+	listener, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	db, err := openDatabase(path, demo)
-	if err != nil {
-		return fmt.Errorf("open database: %w", err)
-	}
-	defer db.close()
 
-	addr := listener.Addr().String()
-	localhost := net.JoinHostPort("localhost", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
-	routes := db.routes()
+	boundPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	addr := net.JoinHostPort("127.0.0.1", boundPort)
+	localhost := net.JoinHostPort("localhost", boundPort)
 	server := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,

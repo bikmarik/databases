@@ -2,9 +2,11 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "ES2022",
+    "moduleResolution": "bundler",
+    "rootDir": "web",
     "moduleDetection": "force",
     "strict": true,
     "noEmitOnError": true
   },
-  "files": ["web/app.ts"]
+  "files": ["web/desk.ts"]
 }

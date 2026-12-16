@@ -49,12 +49,13 @@ function node<K extends keyof HTMLElementTagNameMap>(
   return result;
 }
 
+const home = element("home");
+const masthead = element("masthead");
+const register = element("register");
 const title = element<HTMLHeadingElement>("page-title");
 const primary = element<HTMLButtonElement>("primary");
-const subtitle = element("subtitle");
 const notice = element("notice");
 const metrics = element("metrics");
-const tableTitle = element("table-title");
 const count = element("count");
 const head = element("table-head");
 const body = element("table-body");
@@ -70,22 +71,19 @@ const close = element<HTMLButtonElement>("close");
 
 const views = {
   inventory: {
-    title: "Inventory", table: "Equipment", search: "Search equipment",
-    description: "Manage equipment and check assets out to members.",
+    title: "Inventory", search: "Search equipment",
     action: "Add equipment",
     columns: ["Equipment", "Asset tag", "Category", "Status", "Actions"],
     filters: ["Available", "On loan", "Overdue"],
   },
   loans: {
-    title: "Loans", table: "Loan register", search: "Search loans",
-    description: "Track checkouts, due dates, and returns.",
+    title: "Loans", search: "Search loans",
     action: "New checkout",
     columns: ["Equipment", "Member", "Checked out", "Due", "Returned", "Status", "Actions"],
     filters: ["On loan", "Overdue", "Returned"],
   },
   members: {
-    title: "Members", table: "Member directory", search: "Search members",
-    description: "Manage members and see who has equipment checked out.",
+    title: "Members", search: "Search members",
     action: "Add member",
     columns: ["Name", "Email", "Open loans", "Actions"],
     filters: [],
@@ -120,6 +118,7 @@ function showNotice(message = "", error = false): void {
 async function refresh(): Promise<void> {
   try {
     state = await request<Desk>("/api/desk");
+    inventoryFilters(state.equipment);
     loadFailed = false;
   } catch (error) {
     state = undefined;
@@ -196,30 +195,38 @@ function memberRows(members: Member[]): HTMLTableRowElement[] {
       node("td", String(person.openLoans)), actions(button("Edit", () => editMember(person)))));
 }
 
+/** Build inventory filters whose counts use the same mutually exclusive statuses as the rows. */
+function inventoryFilters(items: Equipment[]): void {
+  const options = ["", ...views.inventory.filters];
+  metrics.replaceChildren(...options.map(status => {
+    const total = status ? items.filter(item => item.status === status).length : items.length;
+    const control = button(status || "All", () => {
+      filter.value = status;
+      render();
+    });
+    control.value = status;
+    control.append(node("span", String(total)));
+    return control;
+  }));
+}
+
+/** Update the visible register and label each cell for narrow screens. */
 function render(): void {
+  if (!home.hidden) return;
   const config = views[view];
   title.textContent = config.title;
-  subtitle.textContent = config.description;
+  primary.classList.toggle("add", !loadFailed);
   primary.textContent = loadFailed ? "Retry" : config.action;
   primary.disabled = !loadFailed && (!state ||
     (view === "loans" && (!state.members.length || !state.equipment.some(item => item.status === "Available"))));
   primary.title = state && primary.disabled ? "Add a member and make an asset available to start a checkout." : "";
-  tableTitle.textContent = config.table;
   search.placeholder = config.search;
 
   metrics.hidden = !state || view !== "inventory";
-  if (state && !metrics.hidden) {
-    const totals = [
-      ["Total equipment", state.equipment.length],
-      ["Available", state.equipment.filter(item => item.status === "Available").length],
-      ["On loan", state.loans.filter(loan => loan.status !== "Returned").length],
-      ["Overdue", state.loans.filter(loan => loan.status === "Overdue").length],
-    ] as const;
-    metrics.replaceChildren(...totals.map(([label, total]) => {
-      const card = node("div", "", "metric");
-      card.append(node("p", label), node("strong", String(total)));
-      return card;
-    }));
+  if (!metrics.hidden) {
+    for (const control of metrics.querySelectorAll("button")) {
+      control.setAttribute("aria-pressed", String(control.value === filter.value));
+    }
   }
 
   const header = node("tr");
@@ -234,6 +241,11 @@ function render(): void {
     loans: () => loanRows(state!.loans),
     members: () => memberRows(state!.members),
   }[view]() : [];
+  for (const record of rows) {
+    for (const [index, cell] of Array.from(record.cells).entries()) {
+      cell.dataset.label = config.columns[index];
+    }
+  }
   count.textContent = state ? `${rows.length} ${rows.length === 1 ? "record" : "records"}` : "";
   const empty = node("td", state
     ? (search.value || filter.value ? "No records match your filters." : "No records yet.")
@@ -242,16 +254,26 @@ function render(): void {
   body.replaceChildren(...(rows.length ? rows : [row(empty)]));
 }
 
+/** Show a register for known links, or the homepage for empty and unknown routes. */
 function navigate(): void {
   const hash = location.hash.slice(1);
-  view = hash === "loans" || hash === "members" ? hash : "inventory";
+  const isRegister = hash === "inventory" || hash === "loans" || hash === "members";
+  home.hidden = isRegister;
+  masthead.hidden = register.hidden = !isRegister;
+  if (!isRegister) {
+    document.title = "Lending Desk";
+    return;
+  }
+  view = hash;
+  document.title = `${views[view].title} · Lending Desk`;
+  if (!loadFailed && !notice.classList.contains("error")) showNotice();
   for (const link of document.querySelectorAll<HTMLAnchorElement>("nav [data-view]")) {
     if (link.dataset.view === view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   search.value = "";
   filter.replaceChildren(new Option("All statuses", ""), ...views[view].filters.map(value => new Option(value, value)));
-  filter.hidden = !views[view].filters.length;
+  filter.hidden = view !== "loans";
   render();
 }
 

@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"fmt"
+
+	_ "github.com/lib/pq"
+)
+
+//go:embed db/schema.sql
+var schemaSQL string
+
+//go:embed db/demo.sql
+var demoSQL string
+
+//go:embed db/snapshot.sql
+var snapshotSQL string
+
+type database struct {
+	*sql.DB
+}
+
+func openDatabase(ctx context.Context, dsn string, demo bool) (*database, error) {
+	conn, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return nil, err
+	}
+	conn.SetMaxOpenConns(8)
+
+	if err := initializeDatabase(ctx, conn, demo); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return &database{conn}, nil
+}
+
+func initializeDatabase(ctx context.Context, conn *sql.DB, demo bool) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// Serialize setup across processes. The lock is released on commit or rollback.
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(1076201644, 1)"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS lendingdesk_schema (version INTEGER PRIMARY KEY)
+	`); err != nil {
+		return err
+	}
+
+	var version int
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(version), 0) FROM lendingdesk_schema").Scan(&version); err != nil {
+		return err
+	}
+	switch version {
+	case 0:
+		if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
+			return fmt.Errorf("create lending tables: %w", err)
+		}
+		if demo {
+			if _, err := tx.ExecContext(ctx, demoSQL); err != nil {
+				return fmt.Errorf("seed demo records: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO lendingdesk_schema VALUES (1)"); err != nil {
+			return err
+		}
+	case 1:
+	default:
+		return fmt.Errorf("unsupported Lending Desk schema version %d", version)
+	}
+	return tx.Commit()
+}
+
+// snapshot reads all three views from one consistent PostgreSQL snapshot.
+func (db *database) snapshot(ctx context.Context) (desk, error) {
+	state := desk{
+		Equipment: make([]equipment, 0), Members: make([]member, 0), Loans: make([]loan, 0),
+	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return state, err
+	}
+	defer tx.Rollback()
+
+	if err := tx.QueryRowContext(ctx, "SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD')").Scan(&state.Today); err != nil {
+		return state, err
+	}
+	state.Equipment, err = readRows(ctx, tx, `
+		SELECT e.id, e.name, e.category, e.tag, CASE
+		    WHEN l.id IS NULL THEN 'Available'
+		    WHEN l.due_on < CURRENT_DATE THEN 'Overdue'
+		    ELSE 'On loan' END
+		FROM equipment AS e
+		LEFT JOIN loans AS l ON l.equipment_id = e.id AND l.returned_on IS NULL
+		ORDER BY lower(e.name COLLATE "C"), e.id`, func(rows *sql.Rows, item *equipment) error {
+		return rows.Scan(&item.ID, &item.Name, &item.Category, &item.Tag, &item.Status)
+	})
+	if err != nil {
+		return state, err
+	}
+	state.Members, err = readRows(ctx, tx, `
+		SELECT m.id, m.name, m.email, COUNT(l.id)
+		FROM members AS m
+		LEFT JOIN loans AS l ON l.member_id = m.id AND l.returned_on IS NULL
+		GROUP BY m.id
+		ORDER BY lower(m.name COLLATE "C"), m.id`, func(rows *sql.Rows, person *member) error {
+		return rows.Scan(&person.ID, &person.Name, &person.Email, &person.OpenLoans)
+	})
+	if err != nil {
+		return state, err
+	}
+	state.Loans, err = readRows(ctx, tx, `
+		SELECT l.id, e.name, e.tag, m.name, to_char(l.checked_out_on, 'YYYY-MM-DD'),
+		    to_char(l.due_on, 'YYYY-MM-DD'), COALESCE(to_char(l.returned_on, 'YYYY-MM-DD'), ''),
+		    CASE WHEN l.returned_on IS NOT NULL THEN 'Returned'
+		         WHEN l.due_on < CURRENT_DATE THEN 'Overdue'
+		         ELSE 'On loan' END
+		FROM loans AS l
+		JOIN equipment AS e ON e.id = l.equipment_id
+		JOIN members AS m ON m.id = l.member_id
+		ORDER BY l.returned_on IS NOT NULL, l.due_on, l.id DESC`, func(rows *sql.Rows, record *loan) error {
+		return rows.Scan(&record.ID, &record.Asset, &record.Tag, &record.Member,
+			&record.CheckedOutOn, &record.DueOn, &record.ReturnedOn, &record.Status)
+	})
+	if err != nil {
+		return state, err
+	}
+	return state, tx.Commit()
+}
+
+func readRows[T any](ctx context.Context, tx *sql.Tx, query string, scan func(*sql.Rows, *T) error) ([]T, error) {
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make([]T, 0)
+	for rows.Next() {
+		var item T
+		if err := scan(rows, &item); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}

@@ -9,83 +9,114 @@
   <script type="module" src="/samples.js"></script>
 </head>
 <body>
-  <!-- The home screen also works before the database finishes loading. -->
-  <main class="home" id="home">
-    <h1>
-      <svg width="48" height="48" viewBox="0 0 32 32" aria-hidden="true">
-        <g id="mark">
-          <rect width="32" height="32" rx="8" fill="currentColor"/>
-          <path d="m6 11 10-5 10 5-10 5zm0 5 10 5 10-5M6 21l10 5 10-5" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"/>
-        </g>
-      </svg>
-      Lending Desk
-    </h1>
-    <p>Check out equipment, see who has it, and track returns.</p>
+  <!-- Shared artwork for the brand and the equipment illustrations. -->
+  <svg class="artwork" aria-hidden="true" width="0" height="0">
+    <defs>
+      <path id="mark" d="M1 5h20V0l14 10-14 10v-5H1zM35 21v10H15v5L1 26l14-10v5z"/>
+      <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+        <path d="M0 0V4" stroke="white" stroke-width="1.5"/>
+      </pattern>
+      <path id="arrow" d="M3 12h17m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8"/>
+    </defs>
+  </svg>
+
+  <main class="container home" id="home">
+    <header class="intro">
+      <div>
+        <h1 class="brand">
+          <svg width="48" height="48" viewBox="0 0 36 36" aria-hidden="true"><use href="#mark"/></svg>
+          Lending Desk
+        </h1>
+        <p>Track who has each item and when it’s due.</p>
+      </div>
+      <time id="desk-date"></time>
+    </header>
+
+    <!-- Each drawing is part of the link, leaving a single focus stop per register. -->
     <nav class="destinations" aria-label="Open a workspace">
       <a href="#inventory">
-        <svg viewBox="0 0 180 128" aria-hidden="true">
-          <ellipse cx="92" cy="111" rx="62" ry="5" fill="#b3daca" stroke="none"/>
-          <g transform="rotate(-8 90 65)">
-            <rect x="44" y="28" width="18" height="12" rx="3" fill="#72c4a4"/>
-            <path d="M37 36h31l6-12h34l7 12h26q8 0 8 8v49q0 8-8 8H37q-8 0-8-8V44q0-8 8-8Z" fill="#fffdf3"/>
-            <path d="M29 54h120v36H29z" fill="#60b894"/>
-            <path d="M38 61v22m6-22v22m6-22v22M85 31h12"/>
-            <circle cx="95" cy="70" r="32" fill="#e1f4eb"/>
-            <circle cx="95" cy="70" r="24" fill="#1e5c52"/>
-            <circle cx="95" cy="70" r="15" fill="#132f34"/>
-            <path d="M80 68q2-12 14-14" stroke="white"/>
-            <circle cx="101" cy="75" r="3" fill="white" stroke="none"/>
-            <rect x="126" y="42" width="13" height="6" rx="2" fill="#fabc62"/>
+        <svg class="drawing" viewBox="0 0 220 160" aria-hidden="true">
+          <!-- Camera body, textured grip and lens barrel -->
+          <g transform="rotate(-10 110 80)">
+            <path fill="url(#hatch)" stroke="none" d="M34 64h156v65H34z"/>
+            <rect x="41" y="35" width="22" height="12" rx="3"/>
+            <path d="M44 38h16m83 3v-6h18v6"/>
+            <path d="M30 50q0-7 7-7h42l9-15h42l9 15h34q7 0 7 7v62q0 7-7 7H37q-7 0-7-7z"/>
+            <path fill="white" d="M31 62V50q0-6 6-6h43l9-15h40l9 15h35q6 0 6 6v12z"/>
+            <path class="reverse" d="M44 53h15m45-14h11m32 14h21" stroke-width="5"/>
+            <path d="M30 108h150M63 63v45"/>
+            <path fill="url(#hatch)" stroke="none" d="M31 63h31v44H31z"/>
+            <circle cx="158" cy="79" r="5"/>
+            <circle cx="110" cy="85" r="43"/>
+            <circle cx="114" cy="90" r="43" fill="url(#hatch)"/>
+            <circle cx="119" cy="93" r="42"/>
+            <circle cx="119" cy="93" r="35" stroke-width="4"/>
+            <circle cx="119" cy="93" r="25"/>
+            <path d="M102 91a17 17 0 0 1 17-15m15 22a16 16 0 0 1-7 9" fill="none" stroke-linecap="round"/>
+            <circle cx="127" cy="85" r="4" fill="white"/>
           </g>
-          <path d="M17 37h-7m10-8-5-6m14 2v-8"/>
         </svg>
         <span>Inventory</span>
+        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>
       </a>
       <a href="#loans">
-        <svg viewBox="0 0 180 128" aria-hidden="true">
-          <ellipse cx="93" cy="111" rx="61" ry="5" fill="#f2d5a5" stroke="none"/>
-          <g transform="rotate(6 85 60)">
-            <rect x="34" y="21" width="103" height="83" rx="9" fill="#fffdf4"/>
-            <path d="M34 46V30q0-9 9-9h85q9 0 9 9v16Z" fill="#f5a244"/>
-            <path d="M54 15v15m31-15v15m31-15v15" stroke-width="5"/>
-            <path d="M50 60h8m12 0h8m12 0h8m12 0h8M50 74h8m12 0h8M50 88h8m12 0h8" stroke-width="4"/>
+        <svg class="drawing" viewBox="0 0 220 160" aria-hidden="true">
+          <!-- Bound calendar and clock -->
+          <g transform="rotate(-10 100 80)">
+            <rect x="46" y="42" width="122" height="92" rx="6" fill="url(#hatch)" stroke="none"/>
+            <rect x="38" y="32" width="122" height="94" rx="6"/>
+            <rect x="38" y="26" width="122" height="94" rx="6"/>
+            <path fill="white" d="M38 52V32q0-6 6-6h110q6 0 6 6v20z"/>
+            <g stroke-width="2">
+              <rect x="54" y="18" width="7" height="21" rx="3.5"/>
+              <rect x="81" y="18" width="7" height="21" rx="3.5"/>
+              <rect x="108" y="18" width="7" height="21" rx="3.5"/>
+              <rect x="135" y="18" width="7" height="21" rx="3.5"/>
+            </g>
+            <path d="M52 68h96m-96 17h96m-96 17h52" stroke-dasharray="10 11" stroke-width="7"/>
           </g>
-          <circle cx="124" cy="82" r="30" fill="#ffca70"/>
-          <circle cx="124" cy="82" r="23" fill="#fffdf4"/>
-          <path d="M124 66v16l11 6M149 27l6-5m-2 14h8"/>
+          <circle cx="150" cy="105" r="38" fill="url(#hatch)" stroke="none"/>
+          <circle cx="144" cy="100" r="38"/>
+          <circle cx="144" cy="100" r="32" fill="white"/>
+          <path class="reverse" d="M144 72v5m28 23h-5m-23 28v-5m-28-23h5m23-18v18l13 8" stroke-width="3"/>
+          <circle cx="144" cy="100" r="3" stroke="none"/>
         </svg>
         <span>Loans</span>
+        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>
       </a>
       <a href="#members">
-        <svg viewBox="0 0 180 128" aria-hidden="true">
-          <ellipse cx="91" cy="111" rx="64" ry="5" fill="#c6ceee" stroke="none"/>
-          <g transform="rotate(10 93 66)">
-            <rect x="47" y="19" width="104" height="74" rx="9" fill="#a5a9ee"/>
-            <path d="M47 32h104v11H47z" fill="#6668b7"/>
+        <svg class="drawing" viewBox="0 0 220 160" aria-hidden="true">
+          <!-- Two library cards, with a portrait and barcode -->
+          <g transform="rotate(10 120 70)">
+            <rect x="50" y="27" width="136" height="86" rx="7"/>
+            <path d="M50 46h136" stroke-width="13"/>
           </g>
-          <g transform="rotate(-8 81 72)">
-            <rect x="25" y="34" width="116" height="72" rx="9" fill="#fffef7"/>
-            <rect x="35" y="45" width="43" height="49" rx="5" fill="#d2d7fe"/>
-            <circle cx="56" cy="62" r="10" fill="#ffcd9a"/>
-            <path d="M46 63q-4-16 10-15 12 0 11 14-7-1-11-7-2 7-10 8Z" fill="#253b52"/>
-            <path d="M40 94v-4a16 16 0 0 1 32 0v4Z" fill="#8688dc"/>
-            <path d="M90 55h37M90 65h24m-23 23v-9m5 9v-9m7 9v-9m4 9v-9m6 9v-9m8 9v-9m5 9v-9"/>
+          <g transform="rotate(-10 100 90)">
+            <rect x="40" y="51" width="144" height="88" rx="7" fill="url(#hatch)" stroke="none"/>
+            <rect x="32" y="43" width="144" height="88" rx="7"/>
+            <rect x="44" y="58" width="49" height="58" rx="2" fill="white"/>
+            <circle cx="68.5" cy="79" r="12"/>
+            <path d="M48 116a20.5 22 0 0 1 41 0z"/>
+            <path d="M106 65h56m-56 12h37" stroke-width="4"/>
+            <path d="M106 104h57" stroke-width="19" stroke-dasharray="2 2 4 3 2 2 1 2 4 4 1 3 2 1 4 2"/>
           </g>
-          <path d="M28 23h-9m14-7-4-7m-8 23-5 3"/>
         </svg>
         <span>Members</span>
+        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>
       </a>
     </nav>
-    <img class="schema-image" src="/schema.svg" alt="Database schema. Each loan references one item and one member. Each item and member can have zero or more loans.">
+
+    <section class="diagram" aria-labelledby="diagram-title">
+      <h2 id="diagram-title">Database schema</h2>
+      <img class="schema-image" src="/schema.svg" alt="Each loan references one item and one member. Each item and member can have zero or more loans.">
+    </section>
   </main>
 
   <!-- The three registers share search, status filters and one editor. -->
   <header class="masthead" id="masthead" hidden>
     <div class="container">
       <a class="brand" href="#home" aria-label="Lending Desk home">
-        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-          <use href="#mark"/>
-        </svg>
+        <svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true"><use href="#mark"/></svg>
         Lending Desk
       </a>
       <nav aria-label="Workspace">
@@ -122,7 +153,11 @@
   </main>
 
   <!-- The same generator is available below every workspace. -->
-  <footer class="sample-tools">
+  <footer class="container sample-tools">
+    <div>
+      <h2>Sample data</h2>
+      <p>Create sample records using one of 10 themes.</p>
+    </div>
     <button class="button" type="button" id="generate">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M3 5h2c6 0 7 14 13 14h3m-4-4 4 4-4 4M3 19h2q3 0 5-4m4-6q2-4 5-4h2m-4-4 4 4-4 4"/>

@@ -2,15 +2,17 @@
   <title id="title">Lending Desk database schema</title>
   <desc id="description">Each loan references one item and one member. Each item and each member can have zero or more loans.</desc>
   <style>
-    text { font: 14px ui-monospace, "Courier New", monospace; fill: #19242d; }
-    .heading { fill: white; font-weight: bold; font-size: 16px; }
-    .table { fill: white; stroke: #c1d1cb; }
-    .type { fill: #52665f; text-anchor: end; }
-    .key, .count { fill: #136653; font-weight: bold; }
-    .key { font-size: 12px; }
-    .lines { stroke: #e2eae7; fill: none; }
-    .link { stroke: #136653; stroke-width: 2; fill: none; }
-    .legend { fill: #4a6058; font: 13px sans-serif; text-anchor: middle; }
+    text { font: 15px "SFMono-Regular", Menlo, Consolas, monospace; fill: #19191d; }
+    .heading { font-size: 17px; font-weight: bold; }
+    .table { fill: white; stroke: #c9c7c2; }
+    .header { fill: #f5f4f1; }
+    .type { fill: #64636c; text-anchor: end; font-size: 14px; }
+    .rule { stroke: #e8e6e2; fill: none; }
+    .key, .count { fill: #254ce7; font-weight: bold; }
+    .key { font-size: 12px; text-anchor: middle; }
+    .count { font-size: 14px; }
+    .link { stroke: #254ce7; stroke-width: 2; fill: none; marker-start: url(#endpoint); marker-end: url(#endpoint); }
+    .legend { fill: #55545c; font: 14px Arial, sans-serif; text-anchor: middle; }
     .narrow { display: none; }
     @media (max-width: 550px) {
       .wide { display: none; }
@@ -18,66 +20,91 @@
     }
   </style>
 
-  <!-- Both layouts share the same fields, key labels and types. -->
+  <!-- Align the keys and types on a shared 32-unit row grid in both layouts. -->
   <defs>
+    <marker id="endpoint" markerWidth="8" markerHeight="8" refX="4" refY="4" markerUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="3.5" fill="#254ce7"/>
+    </marker>
+    <g id="grid" fill="none" stroke="#254ce7" stroke-width="1.5">
+      <rect x="16" y="12" width="16" height="16" rx="2"/>
+      <path d="M16 17H32M22 17V28"/>
+    </g>
+    <g id="primary">
+      <rect width="25" height="18" rx="3" fill="#ebeeff"/>
+      <text class="key" x="12.5" y="13">PK</text>
+    </g>
+    <g id="foreign">
+      <rect width="25" height="18" rx="3" fill="#ebeeff"/>
+      <text class="key" x="12.5" y="13">FK</text>
+    </g>
     <g id="equipment">
-      <rect class="table" width="224" height="160" rx="10"/>
-      <path fill="#19242d" d="M0 40V10Q0 0 10 0H214Q224 0 224 10V40Z"/>
-      <text class="heading" x="14" y="26">equipment</text>
-      <path class="lines" d="M0 70H224M0 100H224M0 130H224"/>
-      <text x="14" y="60">id <tspan class="key">PK</tspan></text>
-      <text x="14" y="90">name</text>
-      <text x="14" y="120">category</text>
-      <text x="14" y="150">tag</text>
-      <text class="type" x="210" y="60">bigint<tspan x="210" dy="30">text</tspan><tspan x="210" dy="30">text</tspan><tspan x="210" dy="30">text</tspan></text>
+      <rect class="table" width="234" height="168" rx="6"/>
+      <path class="header" d="M1 40V6Q1 1 6 1H228Q233 1 233 6V40Z"/>
+      <use href="#grid"/>
+      <text class="heading" x="42" y="26">equipment</text>
+      <path class="rule" d="M0 40H234M0 72H234M0 104H234M0 136H234"/>
+      <use href="#primary" x="12" y="47"/>
+      <text x="46" y="61">id</text>
+      <text x="46" y="93">name</text>
+      <text x="46" y="125">category</text>
+      <text x="46" y="157">tag</text>
+      <text class="type" x="219" y="61">bigint<tspan x="219" dy="32">text</tspan><tspan x="219" dy="32">text</tspan><tspan x="219" dy="32">text</tspan></text>
     </g>
     <g id="loans">
-      <rect class="table" width="276" height="220" rx="10"/>
-      <path fill="#136653" d="M0 40V10Q0 0 10 0H266Q276 0 276 10V40Z"/>
-      <text class="heading" x="14" y="26">loans</text>
-      <path class="lines" d="M0 70H276M0 100H276M0 130H276M0 160H276M0 190H276"/>
-      <text x="14" y="60">id <tspan class="key">PK</tspan></text>
-      <text x="14" y="90">equipment_id <tspan class="key">FK</tspan></text>
-      <text x="14" y="120">member_id <tspan class="key">FK</tspan></text>
-      <text x="14" y="150">checked_out_on</text>
-      <text x="14" y="180">due_on</text>
-      <text x="14" y="210">returned_on</text>
-      <text class="type" x="262" y="60">bigint<tspan x="262" dy="30">bigint</tspan><tspan x="262" dy="30">bigint</tspan><tspan x="262" dy="30">date</tspan><tspan x="262" dy="30">date</tspan><tspan x="262" dy="30">date or null</tspan></text>
+      <rect class="table" width="280" height="232" rx="6"/>
+      <path fill="#ebeeff" d="M1 40V6Q1 1 6 1H274Q279 1 279 6V40Z"/>
+      <use href="#grid"/>
+      <text class="heading" x="42" y="26">loans</text>
+      <path class="rule" d="M0 40H280M0 72H280M0 104H280M0 136H280M0 168H280M0 200H280"/>
+      <use href="#primary" x="12" y="47"/>
+      <use href="#foreign" x="12" y="79"/>
+      <use href="#foreign" x="12" y="111"/>
+      <text x="46" y="61">id</text>
+      <text x="46" y="93">equipment_id</text>
+      <text x="46" y="125">member_id</text>
+      <text x="46" y="157">checked_out_on</text>
+      <text x="46" y="189">due_on</text>
+      <text x="46" y="221">returned_on</text>
+      <text class="type" x="265" y="61">bigint<tspan x="265" dy="32">bigint</tspan><tspan x="265" dy="32">bigint</tspan><tspan x="265" dy="32">date</tspan><tspan x="265" dy="32">date</tspan><tspan x="265" dy="32">date or null</tspan></text>
     </g>
     <g id="members">
-      <rect class="table" width="224" height="130" rx="10"/>
-      <path fill="#19242d" d="M0 40V10Q0 0 10 0H214Q224 0 224 10V40Z"/>
-      <text class="heading" x="14" y="26">members</text>
-      <path class="lines" d="M0 70H224M0 100H224"/>
-      <text x="14" y="60">id <tspan class="key">PK</tspan></text>
-      <text x="14" y="90">name</text>
-      <text x="14" y="120">email</text>
-      <text class="type" x="210" y="60">bigint<tspan x="210" dy="30">text</tspan><tspan x="210" dy="30">text</tspan></text>
+      <rect class="table" width="234" height="136" rx="6"/>
+      <path class="header" d="M1 40V6Q1 1 6 1H228Q233 1 233 6V40Z"/>
+      <use href="#grid"/>
+      <text class="heading" x="42" y="26">members</text>
+      <path class="rule" d="M0 40H234M0 72H234M0 104H234"/>
+      <use href="#primary" x="12" y="47"/>
+      <text x="46" y="61">id</text>
+      <text x="46" y="93">name</text>
+      <text x="46" y="125">email</text>
+      <text class="type" x="219" y="61">bigint<tspan x="219" dy="32">text</tspan><tspan x="219" dy="32">text</tspan></text>
     </g>
   </defs>
 
-  <!-- Align the two horizontal connectors with each referenced key. -->
+  <!-- Link each parent id to its matching foreign key in loans. -->
   <svg class="wide" viewBox="0 0 940 286">
-    <use href="#equipment" x="24" y="52"/>
-    <use href="#loans" x="332" y="22"/>
-    <use href="#members" x="692" y="82"/>
-    <path class="link" d="M248 107H332M608 137H692"/>
-    <text class="count" x="256" y="98">1</text>
-    <text class="count" x="292" y="98">0..*</text>
-    <text class="count" x="615" y="128">0..*</text>
-    <text class="count" x="676" y="128">1</text>
-    <text class="legend" x="470" y="269">PK = primary key · FK = foreign key · 0..* = zero or more</text>
+    <use href="#equipment" x="3" y="8"/>
+    <use href="#loans" x="330" y="8"/>
+    <use href="#members" x="703" y="8"/>
+    <path class="link" d="M237 64H275Q283 64 283 72V88Q283 96 291 96H330"/>
+    <path class="link" d="M703 64H665Q657 64 657 72V120Q657 128 649 128H610"/>
+    <text class="count" x="246" y="55">1</text>
+    <text class="count" x="290" y="87">0..*</text>
+    <text class="count" x="616" y="119">0..*</text>
+    <text class="count" x="686" y="55">1</text>
+    <text class="legend" x="470" y="275"><tspan class="count">PK</tspan> primary key<tspan class="count" dx="24">FK</tspan> foreign key<tspan class="count" dx="24">0..*</tspan> zero or more</text>
   </svg>
   <svg class="narrow" viewBox="0 0 320 688">
-    <use href="#equipment" x="48" y="16"/>
-    <use href="#loans" x="22" y="232"/>
-    <use href="#members" x="48" y="508"/>
-    <path class="link" d="M160 176V232M160 452V508"/>
-    <text class="count" x="169" y="194">1</text>
-    <text class="count" x="169" y="224">0..*</text>
-    <text class="count" x="169" y="470">0..*</text>
-    <text class="count" x="169" y="500">1</text>
-    <text class="legend" x="160" y="659">PK = primary key · FK = foreign key</text>
-    <text class="legend" x="160" y="677">0..* = zero or more</text>
+    <use href="#equipment" x="43" y="6"/>
+    <use href="#loans" x="20" y="216"/>
+    <use href="#members" x="43" y="490"/>
+    <path class="link" d="M43 62H14Q6 62 6 70V296Q6 304 14 304H20"/>
+    <path class="link" d="M277 546H306Q314 546 314 538V344Q314 336 306 336H300"/>
+    <text class="count" x="25" y="53">1</text>
+    <text class="count" x="15" y="203">0..*</text>
+    <text class="count" x="272" y="470">0..*</text>
+    <text class="count" x="287" y="567">1</text>
+    <text class="legend" x="160" y="656"><tspan class="count">PK</tspan> primary key<tspan class="count" dx="24">FK</tspan> foreign key</text>
+    <text class="legend" x="160" y="679"><tspan class="count">0..*</tspan> zero or more</text>
   </svg>
 </svg>

@@ -50,6 +50,7 @@ function node<K extends keyof HTMLElementTagNameMap>(
 }
 
 const home = element("home");
+const deskDate = element<HTMLTimeElement>("desk-date");
 const masthead = element("masthead");
 const register = element("register");
 const title = element<HTMLHeadingElement>("page-title");
@@ -115,13 +116,18 @@ function showNotice(message = "", error = false): void {
   notice.hidden = !message;
 }
 
+/** Reload the registers and home date, clearing stale data before reporting a failure. */
 async function refresh(): Promise<void> {
   try {
     state = await request<Desk>("/api/desk");
+    deskDate.dateTime = state.today;
+    deskDate.textContent = displayDate(state.today);
     inventoryFilters(state.equipment);
     loadFailed = false;
   } catch (error) {
     state = undefined;
+    deskDate.removeAttribute("datetime");
+    deskDate.textContent = "";
     loadFailed = true;
     showNotice(`Could not load the lending desk. ${errorMessage(error)}`, true);
     throw error;
@@ -179,10 +185,13 @@ function inventoryRows(items: Equipment[]): HTMLTableRowElement[] {
   });
 }
 
+/** Show the asset tag alongside the name to distinguish loans of identical equipment. */
 function loanRows(loans: Loan[]): HTMLTableRowElement[] {
   return loans.filter(loan => matching([loan.asset, loan.tag, loan.member], loan.status)).map(loan => {
+    const equipment = node("td", loan.asset, "primary-cell");
+    equipment.append(node("small", loan.tag));
     const returnButton = button("Return", () => returnLoan(loan));
-    return row(node("td", loan.asset, "primary-cell"), node("td", loan.member),
+    return row(equipment, node("td", loan.member),
       node("td", displayDate(loan.checkedOutOn), "mono"), node("td", displayDate(loan.dueOn), "mono"),
       node("td", displayDate(loan.returnedOn), "mono"), statusCell(loan.status),
       actions(...(loan.status === "Returned" ? [] : [returnButton])));
@@ -210,16 +219,39 @@ function inventoryFilters(items: Equipment[]): void {
   }));
 }
 
-/** Update the visible register and label each cell for narrow screens. */
+/** Explain what blocks a new checkout, or return an empty string when ready. */
+function checkoutBlocker(desk: Desk): string {
+  if (!desk.members.length && !desk.equipment.length) return "Add equipment and a member to start lending.";
+  if (!desk.members.length) return "Add a member before checking out equipment.";
+  if (!desk.equipment.length) return "Add an item to Inventory to start lending.";
+  if (!desk.equipment.some(item => item.status === "Available")) return "Return an item or add equipment to start a new checkout.";
+  return "";
+}
+
+/** Describe the register's current state and the next available action when no rows are visible. */
+function emptyMessage(checkoutHint: string): [string, string] {
+  if (loadFailed) return ["Unable to load records", "Select Retry to reconnect."];
+  if (!state) return ["Loading…", ""];
+  if (search.value.trim() || filter.value) {
+    return ["No matching records", filter.value ? "Try a different status or clear the filter." : "Try a different search."];
+  }
+  switch (view) {
+    case "inventory": return ["No equipment yet", "Add your first item with its category and asset tag."];
+    case "members": return ["No members yet", "Add a member with their name and email address."];
+    case "loans": return ["No loans yet", checkoutHint || "Select New checkout to lend an item to a member."];
+  }
+}
+
+/** Update the visible register, explain empty results and label cells for narrow screens. */
 function render(): void {
   if (!home.hidden) return;
   const config = views[view];
   title.textContent = config.title;
   primary.classList.toggle("add", !loadFailed);
   primary.textContent = loadFailed ? "Retry" : config.action;
-  primary.disabled = !loadFailed && (!state ||
-    (view === "loans" && (!state.members.length || !state.equipment.some(item => item.status === "Available"))));
-  primary.title = state && primary.disabled ? "Add a member and make an asset available to start a checkout." : "";
+  const checkoutHint = state && view === "loans" ? checkoutBlocker(state) : "";
+  primary.disabled = !loadFailed && (!state || !!checkoutHint);
+  primary.title = checkoutHint;
   search.placeholder = config.search;
 
   metrics.hidden = !state || view !== "inventory";
@@ -247,11 +279,15 @@ function render(): void {
     }
   }
   count.textContent = state ? `${rows.length} ${rows.length === 1 ? "record" : "records"}` : "";
-  const empty = node("td", state
-    ? (search.value || filter.value ? "No records match your filters." : "No records yet.")
-    : (loadFailed ? "Data could not be loaded." : "Loading…"), "empty");
-  empty.colSpan = config.columns.length;
-  body.replaceChildren(...(rows.length ? rows : [row(empty)]));
+  if (!rows.length) {
+    const [heading, hint] = emptyMessage(checkoutHint);
+    const empty = node("td", "", "empty");
+    empty.colSpan = config.columns.length;
+    empty.append(node("strong", heading));
+    if (hint) empty.append(node("span", hint));
+    rows.push(row(empty));
+  }
+  body.replaceChildren(...rows);
 }
 
 /** Show a register for known links, or the homepage for empty and unknown routes. */

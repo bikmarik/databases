@@ -2,17 +2,20 @@ package main
 
 import (
 	"context"
-	"embed"
+	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"log"
 	"math/rand/v2"
 	"net/http"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
-//go:embed db/samples/*.sql
-var sampleFiles embed.FS
+//go:embed db/generate.sql
+var generateSQL string
 
 var errDeskPopulated = errors.New("the lending desk already contains records")
 
@@ -22,26 +25,58 @@ type sampleRequest struct {
 	Previous string `json:"previous"`
 }
 
-// chooseSample picks a bundled script, excluding the previous selection when possible.
-func chooseSample(previous string) (string, string, error) {
-	entries, err := sampleFiles.ReadDir("db/samples")
-	if err != nil {
-		return "", "", err
-	}
-	var choices []string
-	for _, entry := range entries {
-		if strings.TrimSuffix(entry.Name(), ".sql") != previous || len(entries) == 1 {
-			choices = append(choices, entry.Name())
-		}
-	}
-	// Only embedded names can become paths, even if the client supplies an invalid name.
-	name := choices[rand.IntN(len(choices))]
-	script, err := sampleFiles.ReadFile("db/samples/" + name)
-	return strings.TrimSuffix(name, ".sql"), string(script), err
+// sampleTheme supplies a vocabulary for generating equipment and unique asset tags.
+type sampleTheme struct {
+	name     string
+	category string
+	items    []string
 }
 
-// loadSample applies a trusted, bundled SQL script atomically and refuses unconfirmed replacements.
-func (db *database) loadSample(ctx context.Context, script string, replace bool) error {
+// sampleThemes returns the ten lending contexts available to the generator.
+func sampleThemes() []sampleTheme {
+	return []sampleTheme{
+		{"photo-studio", "Photography", []string{"Camera", "Tripod", "Flash", "Softbox", "Reflector", "Zoom Lens"}},
+		{"bike-coop", "Bicycle repair", []string{"Repair Stand", "Floor Pump", "Hex Key Set", "Torque Wrench", "Chain Tool", "Spoke Wrench"}},
+		{"campus-events", "Events", []string{"Projector", "Screen", "Lectern", "Speaker", "Handheld Mic", "Mixer"}},
+		{"field-lab", "Field research", []string{"Binoculars", "GPS Receiver", "Compass", "Rain Gauge", "Field Recorder", "Thermometer"}},
+		{"library", "Study aids", []string{"E-reader", "Laptop", "Tablet", "Calculator", "Desk Lamp", "Headphones"}},
+		{"maker-space", "Workshop", []string{"Caliper", "Clamp", "Multimeter", "Glue Gun", "Screwdriver Set", "Level"}},
+		{"music-school", "Instruments", []string{"Guitar", "Violin", "Flute", "Keyboard", "Cello", "Clarinet"}},
+		{"robotics-club", "Robotics", []string{"Motor Kit", "Sensor Pack", "Controller", "Chassis", "Servo Kit", "Breadboard"}},
+		{"sports-club", "Sports", []string{"Tennis Racket", "Football", "Basketball", "Yoga Mat", "Skipping Rope", "Volleyball"}},
+		{"theatre", "Stage production", []string{"Spotlight", "Headset", "Costume Rack", "Steamer", "Stage Monitor", "Prop Trunk"}},
+	}
+}
+
+// chooseSample picks a random theme, excluding the previous selection in this tab.
+func chooseSample(previous string) sampleTheme {
+	themes := sampleThemes()
+	for i, theme := range themes {
+		if theme.name == previous {
+			themes = append(themes[:i], themes[i+1:]...)
+			break
+		}
+	}
+	return themes[rand.IntN(len(themes))]
+}
+
+// generate inserts new inventory, borrowers, and loan history in the caller's transaction.
+func (theme sampleTheme) generate(ctx context.Context, tx *sql.Tx) error {
+	first := []string{"Alex", "Sam", "Mina", "Robin", "Jo", "Kai", "Leila", "Noah"}
+	last := []string{"Patel", "Novak", "Ortiz", "Chen", "Kim", "Silva", "Park", "Cole"}
+	// Sampling without replacement keeps generated email addresses distinct.
+	people := make([]string, 3)
+	firstOrder, lastOrder := rand.Perm(len(first)), rand.Perm(len(last))
+	for i := range people {
+		people[i] = first[firstOrder[i]] + " " + last[lastOrder[i]]
+	}
+	_, err := tx.ExecContext(ctx, generateSQL, pq.Array(theme.items), theme.category,
+		strings.ToUpper(theme.name), pq.Array(people))
+	return err
+}
+
+// loadSample generates a dataset atomically and refuses unconfirmed replacements.
+func (db *database) loadSample(ctx context.Context, theme sampleTheme, replace bool) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -66,7 +101,7 @@ func (db *database) loadSample(ctx context.Context, script string, replace bool)
 			return errDeskPopulated
 		}
 	}
-	if _, err := tx.ExecContext(ctx, script); err != nil {
+	if err := theme.generate(ctx, tx); err != nil {
 		return fmt.Errorf("load sample: %w", err)
 	}
 	return tx.Commit()
@@ -78,10 +113,8 @@ func (db *database) generateDataset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	name, script, err := chooseSample(values.Previous)
-	if err == nil {
-		err = db.loadSample(r.Context(), script, values.Replace)
-	}
+	theme := chooseSample(values.Previous)
+	err := db.loadSample(r.Context(), theme, values.Replace)
 	if errors.Is(err, errDeskPopulated) {
 		writeError(w, http.StatusConflict, "Confirm before replacing the current records.")
 		return
@@ -91,5 +124,5 @@ func (db *database) generateDataset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Could not load a sample dataset.")
 		return
 	}
-	writeJSON(w, http.StatusOK, name)
+	writeJSON(w, http.StatusOK, theme.name)
 }

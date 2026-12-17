@@ -12,12 +12,6 @@ import (
 //go:embed db/schema.sql
 var schemaSQL string
 
-//go:embed db/demo.sql
-var demoSQL string
-
-//go:embed db/snapshot.sql
-var snapshotSQL string
-
 type database struct {
 	*sql.DB
 }
@@ -63,7 +57,7 @@ func initializeDatabase(ctx context.Context, conn *sql.DB, demo bool) error {
 			return fmt.Errorf("create lending tables: %w", err)
 		}
 		if demo {
-			if _, err := tx.ExecContext(ctx, demoSQL); err != nil {
+			if err := chooseSample("").generate(ctx, tx); err != nil {
 				return fmt.Errorf("seed demo records: %w", err)
 			}
 		}

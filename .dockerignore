@@ -4,10 +4,8 @@
 !main.go
 !postgres.go
 !samples.go
-!db/samples/*.sql
 !db/schema.sql
-!db/demo.sql
-!db/snapshot.sql
+!db/generate.sql
 !package.json
 !package-lock.json
 !tsconfig.json

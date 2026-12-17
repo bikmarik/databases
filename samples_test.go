@@ -25,33 +25,29 @@ func TestNewDeskStartsEmptyAndEachSampleReplacesAllThreeRegisters(t *testing.T) 
 		t.Fatalf("new desk: %+v, %v", state, err)
 	}
 
-	scripts, err := sampleFiles.ReadDir("db/samples")
-	if err != nil || len(scripts) != 10 {
-		t.Fatalf("expected ten samples, got %d: %v", len(scripts), err)
+	themes := sampleThemes()
+	if len(themes) != 10 {
+		t.Fatalf("expected ten themes, got %d", len(themes))
 	}
-	for i, entry := range scripts {
-		t.Run(entry.Name(), func(t *testing.T) {
-			script, err := sampleFiles.ReadFile("db/samples/" + entry.Name())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := db.loadSample(ctx, string(script), i > 0); err != nil {
+	for i, theme := range themes {
+		t.Run(theme.name, func(t *testing.T) {
+			if err := db.loadSample(ctx, theme, i > 0); err != nil {
 				t.Fatal(err)
 			}
 			current, err := db.snapshot(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(current.Equipment) < 5 || len(current.Members) < 3 || len(current.Loans) < 3 {
+			if len(current.Equipment) != len(theme.items) || len(current.Members) != 3 || len(current.Loans) != 3 {
 				t.Fatalf("incomplete sample: %+v", current)
 			}
 			for _, item := range current.Equipment {
-				if !strings.Contains(string(script), item.Tag) {
+				if item.Category != theme.category || !strings.HasPrefix(item.Tag, strings.ToUpper(theme.name)+"-") {
 					t.Fatalf("unexpected equipment %s", item.Tag)
 				}
 			}
 			for _, person := range current.Members {
-				if !strings.Contains(string(script), person.Email) {
+				if person.Email != strings.ReplaceAll(strings.ToLower(person.Name), " ", ".")+"@example.test" {
 					t.Fatalf("unexpected member %s", person.Email)
 				}
 			}
@@ -100,8 +96,10 @@ func TestGenerateDatasetRequiresConfirmationAndRollsBackInvalidReplacement(t *te
 		t.Fatal(err)
 	}
 	post(`{}`, http.StatusConflict)
-	// The invalid foreign key must undo the preceding deletes as well.
-	if err := db.loadSample(ctx, "INSERT INTO loans (equipment_id, member_id, due_on) VALUES (-1, -1, CURRENT_DATE)", true); err == nil || errors.Is(err, errDeskPopulated) {
+	// An oversized category violates the schema and must roll back the preceding deletes.
+	invalid := sampleThemes()[0]
+	invalid.category = strings.Repeat("X", 61)
+	if err := db.loadSample(ctx, invalid, true); err == nil || errors.Is(err, errDeskPopulated) {
 		t.Fatalf("expected a failed replacement: %v", err)
 	}
 	after, err := db.snapshot(ctx)

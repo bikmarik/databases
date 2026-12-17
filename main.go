@@ -213,8 +213,7 @@ func (db *database) routes() http.Handler {
 	}
 	mux.Handle("GET /", http.FileServer(http.FS(web)))
 	mux.HandleFunc("GET /db/schema.sql", sqlScript(schemaSQL))
-	mux.HandleFunc("GET /db/demo.sql", sqlScript(demoSQL))
-	mux.HandleFunc("GET /db/snapshot.sql", sqlScript(snapshotSQL))
+	mux.HandleFunc("GET /db/generate.sql", sqlScript(generateSQL))
 	mux.HandleFunc("POST /api/dataset", db.generateDataset)
 	mux.HandleFunc("GET /api/desk", func(w http.ResponseWriter, r *http.Request) {
 		state, err := db.snapshot(r.Context())

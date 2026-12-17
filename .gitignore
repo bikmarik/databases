@@ -6,3 +6,4 @@
 /.env
 /web/desk.js
 /web/samples.js
+/db/*.dump

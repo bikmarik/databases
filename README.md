@@ -34,13 +34,31 @@ uses a Unix socket shared with the app.
 ## Generate a sample dataset
 
 Click **Generate dataset** at the bottom of any screen. The app picks one
-of [10 ready-made datasets](db/samples/) at random and loads equipment,
-members, and loans together. Each dataset includes available equipment,
-open loans, overdue loans, and returns.
+of [10 themes](samples.go) at random. PostgreSQL creates six items, three
+members, and three loans in one transaction. Each run pairs borrowers and
+equipment at random and includes a current loan, an overdue loan, and a
+return. Generated records stay in your local database.
 
 If any records exist, the app asks before replacing them. Cancel to keep
 your data. Confirming replaces all three tables, including manual edits.
-The next selection in the same browser tab skips the last dataset.
+The next selection in the same browser tab skips the last theme.
+
+## Load a ready-made dataset
+
+The [10 sample SQL files](db/samples/) let you choose a specific theme
+instead of generating random records. Each file uses fixed equipment and
+borrowers, with loan dates relative to the day you load it.
+
+Start the app with empty tables. To load the library dataset, run these
+commands from the project directory and refresh your browser.
+
+```sh
+docker compose cp db/samples/library.sql db:/tmp/sample.sql
+docker compose exec db psql -X -U lendingdesk -d lendingdesk -1 -v ON_ERROR_STOP=1 -f /tmp/sample.sql
+```
+
+Replace `library.sql` with another sample filename to use a different theme.
+Docker never imports these files automatically.
 
 ## Check out and return equipment
 
@@ -90,11 +108,13 @@ over time. A partial unique index on `loans.equipment_id` allows only one
 loan per item where `returned_on` is null.
 
 - [Schema](db/schema.sql) defines the tables, keys, constraints, and indexes.
-- [Demo data](db/demo.sql) creates sample loans relative to the current date
-  when you initialize a new database with `go run . -demo`.
-- [Snapshot](db/snapshot.sql) is an optional copy of the original schema
-  and records. To restore it, run it once in a new, empty database before
-  starting the app.
+- [Generator](db/generate.sql) creates the records from parameters supplied
+  by the app. Use `go run . -demo` to generate data when initializing a new
+  database without Docker.
+- [Demo records](db/demo.sql) load the original equipment lending example
+  into empty tables with dates relative to today.
+- [Snapshot](db/snapshot.sql) restores the original schema and records with
+  their fixed dates. Run it only in a new database before the app starts.
 
 ## Stop and restart the app
 

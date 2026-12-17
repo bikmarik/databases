@@ -23,8 +23,7 @@ func TestSQLRoutesServeOnlyBundledScriptsAsUTF8Text(t *testing.T) {
 		body string
 	}{
 		{"/db/schema.sql", schemaSQL},
-		{"/db/demo.sql", demoSQL},
-		{"/db/snapshot.sql", snapshotSQL},
+		{"/db/generate.sql", generateSQL},
 	} {
 		t.Run(tt.path, func(t *testing.T) {
 			response := httptest.NewRecorder()

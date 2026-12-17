@@ -256,7 +256,8 @@ func (db *database) routes() http.Handler {
 	})
 	mux.HandleFunc("POST /api/loans/{id}/return", func(w http.ResponseWriter, r *http.Request) {
 		if id, ok := pathID(w, r); ok {
-			db.mutate(w, r, `UPDATE loans SET returned_on = CURRENT_DATE
+			// After LENDING_TIMEZONE moves west, a recent checkout can be dated after today.
+			db.mutate(w, r, `UPDATE loans SET returned_on = GREATEST(CURRENT_DATE, checked_out_on)
                 WHERE id = $1 AND returned_on IS NULL RETURNING id`,
 				"This open loan no longer exists.", "Could not return this asset.", id)
 		}

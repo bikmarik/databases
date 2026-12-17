@@ -280,6 +280,27 @@ func TestDeskWorkflow(t *testing.T) {
 	}
 }
 
+func TestLendingTimezoneReplacesAnyTimezoneInTheConnectionString(t *testing.T) {
+	for _, dsn := range []string{
+		"postgres://lendingdesk@localhost/lendingdesk?sslmode=disable&timezone=Etc/GMT%2B12",
+		"host=localhost dbname=lendingdesk sslmode=disable TimeZone=Etc/GMT+12",
+	} {
+		config, err := databaseConfig(dsn, "Pacific/Kiritimati")
+		if err != nil {
+			t.Fatal(err)
+		}
+		zones := map[string]string{}
+		for key, value := range config.Runtime {
+			if strings.EqualFold(key, "timezone") {
+				zones[key] = value
+			}
+		}
+		if len(zones) != 1 || zones["TimeZone"] != "Pacific/Kiritimati" {
+			t.Errorf("%s: time zone parameters %v, want only TimeZone=Pacific/Kiritimati", dsn, zones)
+		}
+	}
+}
+
 func TestTimezoneDecidesTheDeskDate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -316,6 +337,19 @@ func TestTimezoneDecidesTheDeskDate(t *testing.T) {
 	}
 	if got := early.Loans[0].CheckedOutOn; got != early.Today {
 		t.Fatalf("checkout dated %s, want the configured zone's date %s", got, early.Today)
+	}
+
+	// Moving the desk to a zone further west must not block returning a loan whose checkout
+	// date is still in that zone's future.
+	var loanID int64
+	if err := behind.QueryRowContext(ctx, "SELECT id FROM loans").Scan(&loanID); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("/api/loans/%d/return", loanID), nil)
+	response := httptest.NewRecorder()
+	behind.routes().ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("return after moving the zone west: got %d: %s", response.Code, response.Body)
 	}
 
 	if invalid, err := openDatabase(ctx, path, "Not/AZone", false); err == nil {

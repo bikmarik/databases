@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"strings"
 
 	"github.com/lib/pq"
 )
@@ -20,16 +21,9 @@ type database struct {
 // Europe/Moscow) sets the session zone on every connection, which decides CURRENT_DATE and
 // so today's date, overdue status and loan dates; empty keeps the server's setting.
 func openDatabase(ctx context.Context, dsn, timezone string, demo bool) (*database, error) {
-	config, err := pq.NewConfig(dsn)
+	config, err := databaseConfig(dsn, timezone)
 	if err != nil {
 		return nil, err
-	}
-	if timezone != "" {
-		if config.Runtime == nil {
-			config.Runtime = make(map[string]string)
-		}
-		// Sent in the startup packet, so PostgreSQL rejects an unknown zone at connect time.
-		config.Runtime["TimeZone"] = timezone
 	}
 	connector, err := pq.NewConnectorConfig(config)
 	if err != nil {
@@ -43,6 +37,27 @@ func openDatabase(ctx context.Context, dsn, timezone string, demo bool) (*databa
 		return nil, err
 	}
 	return &database{conn}, nil
+}
+
+// databaseConfig parses dsn, in URL or key=value form, and applies the optional time zone.
+func databaseConfig(dsn, timezone string) (pq.Config, error) {
+	config, err := pq.NewConfig(dsn)
+	if err != nil || timezone == "" {
+		return config, err
+	}
+	if config.Runtime == nil {
+		config.Runtime = make(map[string]string)
+	}
+	// PostgreSQL parameter names ignore case, and a second spelling from the connection string
+	// would make the zone depend on map order, so LENDING_TIMEZONE replaces every spelling.
+	for key := range config.Runtime {
+		if strings.EqualFold(key, "timezone") {
+			delete(config.Runtime, key)
+		}
+	}
+	// Sent in the startup packet, so PostgreSQL rejects an unknown zone at connect time.
+	config.Runtime["TimeZone"] = timezone
+	return config, nil
 }
 
 // schemaVersion is the lendingdesk_schema version this build creates and migrates to.

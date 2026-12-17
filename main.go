@@ -60,11 +60,19 @@ type desk struct {
 	Loans     []loan      `json:"loans"`
 }
 
-type form struct {
-	Name        string `json:"name"`
-	Category    string `json:"category"`
-	Tag         string `json:"tag"`
-	Email       string `json:"email"`
+// Each write has its own form so that unknown-field checks reject fields from other forms.
+type assetForm struct {
+	Name     string `json:"name"`
+	Category string `json:"category"`
+	Tag      string `json:"tag"`
+}
+
+type memberForm struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+type loanForm struct {
 	EquipmentID int64  `json:"equipmentId"`
 	MemberID    int64  `json:"memberId"`
 	DueOn       string `json:"dueOn"`
@@ -84,19 +92,6 @@ func readJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 		writeError(w, http.StatusBadRequest, "Invalid form data.")
 		return values, false
 	}
-	return values, true
-}
-
-// readForm trims text fields after decoding a lending form.
-func readForm(w http.ResponseWriter, r *http.Request) (form, bool) {
-	values, ok := readJSON[form](w, r)
-	if !ok {
-		return values, false
-	}
-	values.Name = strings.TrimSpace(values.Name)
-	values.Category = strings.TrimSpace(values.Category)
-	values.Tag = strings.TrimSpace(values.Tag)
-	values.Email = strings.TrimSpace(values.Email)
 	return values, true
 }
 
@@ -148,20 +143,28 @@ func (db *database) mutate(w http.ResponseWriter, r *http.Request, query, missin
 	writeJSON(w, http.StatusOK, map[string]int64{"id": id})
 }
 
-func assetArgs(values form) ([]any, bool) {
-	return []any{values.Name, values.Category, values.Tag},
-		validText(values.Name, 100) && validText(values.Category, 60) && validText(values.Tag, 32)
+// assetArgs trims and validates an equipment form.
+func assetArgs(values assetForm) ([]any, bool) {
+	name := strings.TrimSpace(values.Name)
+	category := strings.TrimSpace(values.Category)
+	tag := strings.TrimSpace(values.Tag)
+	return []any{name, category, tag},
+		validText(name, 100) && validText(category, 60) && validText(tag, 32)
 }
 
-func memberArgs(values form) ([]any, bool) {
-	address, err := mail.ParseAddress(values.Email)
-	return []any{values.Name, values.Email}, validText(values.Name, 100) &&
-		validText(values.Email, 254) && err == nil && address.Address == values.Email
+// memberArgs trims and validates a member form.
+func memberArgs(values memberForm) ([]any, bool) {
+	name := strings.TrimSpace(values.Name)
+	email := strings.TrimSpace(values.Email)
+	address, err := mail.ParseAddress(email)
+	return []any{name, email}, validText(name, 100) &&
+		validText(email, 254) && err == nil && address.Address == email
 }
 
-func (db *database) resource(mux *http.ServeMux, path, insert, update, remove, duplicate string, argsFor func(form) ([]any, bool)) {
+// resource registers create, update and delete routes for one register.
+func resource[F any](db *database, mux *http.ServeMux, path, insert, update, remove, duplicate string, argsFor func(F) ([]any, bool)) {
 	save := func(w http.ResponseWriter, r *http.Request) {
-		values, ok := readForm(w, r)
+		values, ok := readJSON[F](w, r)
 		if !ok {
 			return
 		}
@@ -224,19 +227,19 @@ func (db *database) routes() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, state)
 	})
-	db.resource(mux, "/api/equipment",
+	resource(db, mux, "/api/equipment",
 		"INSERT INTO equipment (name, category, tag) VALUES ($1, $2, $3) RETURNING id",
 		"UPDATE equipment SET name = $1, category = $2, tag = $3 WHERE id = $4 RETURNING id",
 		"DELETE FROM equipment WHERE id = $1 RETURNING id",
 		"That asset tag is already in use.", assetArgs)
-	db.resource(mux, "/api/members",
+	resource(db, mux, "/api/members",
 		"INSERT INTO members (name, email) VALUES ($1, $2) RETURNING id",
 		"UPDATE members SET name = $1, email = $2 WHERE id = $3 RETURNING id",
 		"DELETE FROM members WHERE id = $1 RETURNING id",
 		"That email is already in use.", memberArgs)
 
 	mux.HandleFunc("POST /api/loans", func(w http.ResponseWriter, r *http.Request) {
-		values, ok := readForm(w, r)
+		values, ok := readJSON[loanForm](w, r)
 		if !ok {
 			return
 		}

@@ -70,6 +70,34 @@ func TestAllowedHostAcceptsOnlyLoopbackNamesForTheBoundPort(t *testing.T) {
 	}
 }
 
+func TestWritesRejectFieldsThatBelongToOtherForms(t *testing.T) {
+	// The database is never reached: each request must fail while decoding.
+	handler := (&database{}).routes()
+	for _, tt := range []struct{ path, body string }{
+		{"/api/equipment", `{"name":"Kit","category":"Audio","tag":"KIT-1","email":"a@example.test"}`},
+		{"/api/equipment", `{"name":"Kit","category":"Audio","tag":"KIT-1","dueOn":"2030-01-01"}`},
+		{"/api/members", `{"name":"Ann","email":"ann@example.test","tag":"KIT-1"}`},
+		{"/api/loans", `{"equipmentId":1,"memberId":1,"dueOn":"2030-01-01","name":"Ann"}`},
+	} {
+		t.Run(tt.path+" "+tt.body, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			func() {
+				defer func() {
+					if recover() != nil {
+						t.Fatal("request reached the database instead of failing validation")
+					}
+				}()
+				handler.ServeHTTP(response, req)
+			}()
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("got %d, want 400: %s", response.Code, response.Body)
+			}
+		})
+	}
+}
+
 func TestHomepageDisplaysSchemaImageWithoutSchemaLink(t *testing.T) {
 	handler := (&database{}).routes()
 	page := httptest.NewRecorder()

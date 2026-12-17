@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"strings"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 //go:embed db/schema.sql
@@ -16,11 +17,19 @@ type database struct {
 	*sql.DB
 }
 
-func openDatabase(ctx context.Context, dsn string, demo bool) (*database, error) {
-	conn, err := sql.Open("postgres", dsn)
+// openDatabase connects and prepares the schema. A non-empty timezone (an IANA name such as
+// Europe/Moscow) sets the session zone on every connection, which decides CURRENT_DATE and
+// so today's date, overdue status and loan dates; empty keeps the server's setting.
+func openDatabase(ctx context.Context, dsn, timezone string, demo bool) (*database, error) {
+	config, err := databaseConfig(dsn, timezone)
 	if err != nil {
 		return nil, err
 	}
+	connector, err := pq.NewConnectorConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	conn := sql.OpenDB(connector)
 	conn.SetMaxOpenConns(8)
 
 	if err := initializeDatabase(ctx, conn, demo); err != nil {
@@ -29,6 +38,54 @@ func openDatabase(ctx context.Context, dsn string, demo bool) (*database, error)
 	}
 	return &database{conn}, nil
 }
+
+// databaseConfig parses dsn, in URL or key=value form, and applies the optional time zone.
+func databaseConfig(dsn, timezone string) (pq.Config, error) {
+	config, err := pq.NewConfig(dsn)
+	if err != nil || timezone == "" {
+		return config, err
+	}
+	if config.Runtime == nil {
+		config.Runtime = make(map[string]string)
+	}
+	// PostgreSQL parameter names ignore case, and a second spelling from the connection string
+	// would make the zone depend on map order, so LENDING_TIMEZONE replaces every spelling.
+	for key := range config.Runtime {
+		if strings.EqualFold(key, "timezone") {
+			delete(config.Runtime, key)
+		}
+	}
+	// Sent in the startup packet, so PostgreSQL rejects an unknown zone at connect time.
+	config.Runtime["TimeZone"] = timezone
+	return config, nil
+}
+
+// schemaVersion is the lendingdesk_schema version this build creates and migrates to.
+const schemaVersion = 2
+
+// migrateToVersion2 replaces version 1's trim-based text checks, which accepted padded values
+// and line breaks, with the checks in db/schema.sql. NOT VALID leaves existing rows alone, so
+// startup never fails on old data, but any later UPDATE of such a row must satisfy the check.
+// It stays in Go rather than a new SQL file because the Docker build copies a fixed file list.
+const migrateToVersion2 = `
+ALTER TABLE equipment
+    DROP CONSTRAINT IF EXISTS equipment_name_check,
+    DROP CONSTRAINT IF EXISTS equipment_category_check,
+    DROP CONSTRAINT IF EXISTS equipment_tag_check,
+    ADD CONSTRAINT equipment_name_valid CHECK (
+        length(name) BETWEEN 1 AND 100 AND name !~ '^[[:space:]]|[[:space:]]$|[\r\n]') NOT VALID,
+    ADD CONSTRAINT equipment_category_valid CHECK (
+        length(category) BETWEEN 1 AND 60 AND category !~ '^[[:space:]]|[[:space:]]$|[\r\n]') NOT VALID,
+    ADD CONSTRAINT equipment_tag_valid CHECK (
+        length(tag) BETWEEN 1 AND 32 AND tag !~ '^[[:space:]]|[[:space:]]$|[\r\n]') NOT VALID;
+ALTER TABLE members
+    DROP CONSTRAINT IF EXISTS members_name_check,
+    DROP CONSTRAINT IF EXISTS members_email_check,
+    ADD CONSTRAINT members_name_valid CHECK (
+        length(name) BETWEEN 1 AND 100 AND name !~ '^[[:space:]]|[[:space:]]$|[\r\n]') NOT VALID,
+    ADD CONSTRAINT members_email_valid CHECK (
+        length(email) BETWEEN 1 AND 254 AND email !~ '^[[:space:]]|[[:space:]]$|[\r\n]') NOT VALID;
+`
 
 func initializeDatabase(ctx context.Context, conn *sql.DB, demo bool) error {
 	tx, err := conn.BeginTx(ctx, nil)
@@ -61,10 +118,17 @@ func initializeDatabase(ctx context.Context, conn *sql.DB, demo bool) error {
 				return fmt.Errorf("seed demo records: %w", err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO lendingdesk_schema VALUES (1)"); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO lendingdesk_schema VALUES ($1)", schemaVersion); err != nil {
 			return err
 		}
 	case 1:
+		if _, err := tx.ExecContext(ctx, migrateToVersion2); err != nil {
+			return fmt.Errorf("migrate to schema version 2: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO lendingdesk_schema VALUES (2)"); err != nil {
+			return err
+		}
+	case schemaVersion:
 	default:
 		return fmt.Errorf("unsupported Lending Desk schema version %d", version)
 	}

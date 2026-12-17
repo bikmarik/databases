@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,10 +13,86 @@ import (
 	"time"
 )
 
+// holdMembersLock starts a transaction that holds ROW EXCLUSIVE on members, as an
+// in-progress member insert or delete does, and rolls it back when the test ends.
+func holdMembersLock(t *testing.T, ctx context.Context, db *database) *sql.Tx {
+	t.Helper()
+	blocker, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = blocker.Rollback() })
+	if _, err := blocker.ExecContext(ctx, "LOCK TABLE members IN ROW EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	return blocker
+}
+
+func TestDatasetReplacementDoesNotDeadlockWithOtherWriters(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	db, err := openDatabase(ctx, postgresTestURL(t, ctx), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	blocker := holdMembersLock(t, ctx, db)
+
+	done := make(chan error, 1)
+	go func() { done <- db.loadSample(ctx, sampleThemes()[0], true) }()
+
+	// A replacement that queues for members while holding equipment sets up the deadlock.
+	// One that never waits while holding a lock never shows up here, so stop looking after 2s.
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		var queued bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'members'::regclass)`).Scan(&queued); err != nil {
+			t.Fatal(err)
+		}
+		if queued {
+			break
+		}
+	}
+	// The other writer now needs equipment, as a checkout's foreign-key check does.
+	if _, err := blocker.ExecContext(ctx, "LOCK TABLE equipment IN ROW SHARE MODE"); err != nil {
+		t.Fatalf("other writer failed: %v", err)
+	}
+	if err := blocker.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("replacement failed: %v", err)
+	}
+}
+
+func TestDatasetReplacementReportsBusyWhenWritersKeepTheTablesLocked(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	db, err := openDatabase(ctx, postgresTestURL(t, ctx), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	holdMembersLock(t, ctx, db)
+	defer func(wait time.Duration) { sampleLockWait = wait }(sampleLockWait)
+	sampleLockWait = 200 * time.Millisecond
+
+	requestCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	req := httptest.NewRequestWithContext(requestCtx, http.MethodPost, "/api/dataset", strings.NewReader(`{"replace":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	db.routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("got %d with Retry-After %q, want 503 with Retry-After: %s",
+			rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+}
+
 func TestNewDeskStartsEmptyAndEachSampleReplacesAllThreeRegisters(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	db, err := openDatabase(ctx, postgresTestURL(t, ctx), false)
+	db, err := openDatabase(ctx, postgresTestURL(t, ctx), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +142,7 @@ func TestNewDeskStartsEmptyAndEachSampleReplacesAllThreeRegisters(t *testing.T) 
 func TestGenerateDatasetRequiresConfirmationAndRollsBackInvalidReplacement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	db, err := openDatabase(ctx, postgresTestURL(t, ctx), false)
+	db, err := openDatabase(ctx, postgresTestURL(t, ctx), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

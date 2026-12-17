@@ -31,6 +31,26 @@ containers if you run Docker Desktop on Windows.
 The app listens on your machine's loopback interface. The PostgreSQL container
 uses a Unix socket shared with the app.
 
+Lending Desk has no sign-in. Anyone who can reach its port can read, change,
+and replace every record. Keep the published port bound to `127.0.0.1` in
+`compose.yaml`; don't publish it on all interfaces or a shared network.
+
+### Set the time zone
+
+PostgreSQL decides today's date, which loans are overdue, and the checkout and
+return dates. The containers run in UTC, so outside UTC the desk can show
+yesterday's or tomorrow's date for part of the day. To use your own zone, add
+its [IANA name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)
+to an `.env` file in the project directory and restart the app.
+
+```sh
+LENDING_TIMEZONE=Europe/Moscow
+```
+
+The app refuses to start if PostgreSQL doesn't recognize the zone. Without
+Docker, set `LENDING_TIMEZONE` in the environment before `go run .`. Don't
+use `PGTZ` for this: the Go driver reads it but never sends it to the server.
+
 ## Generate a sample dataset
 
 Click **Generate dataset** at the bottom of any screen. The app picks one
@@ -105,7 +125,8 @@ erDiagram
 
 Each loan references one item and one member. An item can have many loans
 over time. A partial unique index on `loans.equipment_id` allows only one
-loan per item where `returned_on` is null.
+loan per item where `returned_on` is null. Text columns must be trimmed and
+fit on one line, which also applies to SQL you run by hand.
 
 - [Schema](db/schema.sql) defines the tables, keys, constraints, and indexes.
 - [Generator](db/generate.sql) creates the records from parameters supplied
@@ -114,7 +135,33 @@ loan per item where `returned_on` is null.
 - [Demo records](db/demo.sql) load the original equipment lending example
   into empty tables with dates relative to today.
 - [Snapshot](db/snapshot.sql) restores the original schema and records with
-  their fixed dates. Run it only in a new database before the app starts.
+  their fixed dates. See [Restore the snapshot](#restore-the-snapshot).
+
+### Schema versions
+
+The app records its schema version in the `lendingdesk_schema` table and
+upgrades older databases when it starts. Version 2 replaced the version 1
+text checks, which allowed leading and trailing spaces and line breaks.
+Existing rows are not rechecked, but editing one of them requires values
+that pass the new checks. After an upgrade, older builds of the app refuse
+to start on that database.
+
+### Restore the snapshot
+
+The snapshot needs an empty database, so load it before the app first
+starts. With Docker, this removes the data volume and **deletes all your
+records**.
+
+```sh
+docker compose down -v
+docker compose up -d --wait db
+docker compose cp db/snapshot.sql db:/tmp/snapshot.sql
+docker compose exec db psql -X -U lendingdesk -d lendingdesk -v ON_ERROR_STOP=1 -f /tmp/snapshot.sql
+docker compose up -d --wait
+```
+
+The snapshot creates schema version 1, and the app upgrades it to the current
+version when it starts.
 
 ## Stop and restart the app
 
@@ -183,6 +230,14 @@ its own schema. Install a C toolchain for the race detector.
 ```sh
 TEST_DATABASE_URL="$DATABASE_URL" go test -race -v ./...
 ```
+
+Without `TEST_DATABASE_URL`, the PostgreSQL tests are skipped and only the
+HTTP tests run. Set `REQUIRE_TEST_DB=1` to make them fail instead.
+
+GitHub Actions runs the same tests against PostgreSQL 18.7 on every pull
+request and every push to the default branch, with `REQUIRE_TEST_DB=1`. It also builds the
+Docker images, starts them with Compose and checks that the app serves a
+generated dataset. See [the workflow](.github/workflows/ci.yml).
 
 ## Get help
 

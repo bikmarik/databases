@@ -60,11 +60,19 @@ type desk struct {
 	Loans     []loan      `json:"loans"`
 }
 
-type form struct {
-	Name        string `json:"name"`
-	Category    string `json:"category"`
-	Tag         string `json:"tag"`
-	Email       string `json:"email"`
+// Each write has its own form so that unknown-field checks reject fields from other forms.
+type assetForm struct {
+	Name     string `json:"name"`
+	Category string `json:"category"`
+	Tag      string `json:"tag"`
+}
+
+type memberForm struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+type loanForm struct {
 	EquipmentID int64  `json:"equipmentId"`
 	MemberID    int64  `json:"memberId"`
 	DueOn       string `json:"dueOn"`
@@ -84,19 +92,6 @@ func readJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 		writeError(w, http.StatusBadRequest, "Invalid form data.")
 		return values, false
 	}
-	return values, true
-}
-
-// readForm trims text fields after decoding a lending form.
-func readForm(w http.ResponseWriter, r *http.Request) (form, bool) {
-	values, ok := readJSON[form](w, r)
-	if !ok {
-		return values, false
-	}
-	values.Name = strings.TrimSpace(values.Name)
-	values.Category = strings.TrimSpace(values.Category)
-	values.Tag = strings.TrimSpace(values.Tag)
-	values.Email = strings.TrimSpace(values.Email)
 	return values, true
 }
 
@@ -148,20 +143,28 @@ func (db *database) mutate(w http.ResponseWriter, r *http.Request, query, missin
 	writeJSON(w, http.StatusOK, map[string]int64{"id": id})
 }
 
-func assetArgs(values form) ([]any, bool) {
-	return []any{values.Name, values.Category, values.Tag},
-		validText(values.Name, 100) && validText(values.Category, 60) && validText(values.Tag, 32)
+// assetArgs trims and validates an equipment form.
+func assetArgs(values assetForm) ([]any, bool) {
+	name := strings.TrimSpace(values.Name)
+	category := strings.TrimSpace(values.Category)
+	tag := strings.TrimSpace(values.Tag)
+	return []any{name, category, tag},
+		validText(name, 100) && validText(category, 60) && validText(tag, 32)
 }
 
-func memberArgs(values form) ([]any, bool) {
-	address, err := mail.ParseAddress(values.Email)
-	return []any{values.Name, values.Email}, validText(values.Name, 100) &&
-		validText(values.Email, 254) && err == nil && address.Address == values.Email
+// memberArgs trims and validates a member form.
+func memberArgs(values memberForm) ([]any, bool) {
+	name := strings.TrimSpace(values.Name)
+	email := strings.TrimSpace(values.Email)
+	address, err := mail.ParseAddress(email)
+	return []any{name, email}, validText(name, 100) &&
+		validText(email, 254) && err == nil && address.Address == email
 }
 
-func (db *database) resource(mux *http.ServeMux, path, insert, update, remove, duplicate string, argsFor func(form) ([]any, bool)) {
+// resource registers create, update and delete routes for one register.
+func resource[F any](db *database, mux *http.ServeMux, path, insert, update, remove, duplicate string, argsFor func(F) ([]any, bool)) {
 	save := func(w http.ResponseWriter, r *http.Request) {
-		values, ok := readForm(w, r)
+		values, ok := readJSON[F](w, r)
 		if !ok {
 			return
 		}
@@ -224,19 +227,19 @@ func (db *database) routes() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, state)
 	})
-	db.resource(mux, "/api/equipment",
+	resource(db, mux, "/api/equipment",
 		"INSERT INTO equipment (name, category, tag) VALUES ($1, $2, $3) RETURNING id",
 		"UPDATE equipment SET name = $1, category = $2, tag = $3 WHERE id = $4 RETURNING id",
 		"DELETE FROM equipment WHERE id = $1 RETURNING id",
 		"That asset tag is already in use.", assetArgs)
-	db.resource(mux, "/api/members",
+	resource(db, mux, "/api/members",
 		"INSERT INTO members (name, email) VALUES ($1, $2) RETURNING id",
 		"UPDATE members SET name = $1, email = $2 WHERE id = $3 RETURNING id",
 		"DELETE FROM members WHERE id = $1 RETURNING id",
 		"That email is already in use.", memberArgs)
 
 	mux.HandleFunc("POST /api/loans", func(w http.ResponseWriter, r *http.Request) {
-		values, ok := readForm(w, r)
+		values, ok := readJSON[loanForm](w, r)
 		if !ok {
 			return
 		}
@@ -253,7 +256,8 @@ func (db *database) routes() http.Handler {
 	})
 	mux.HandleFunc("POST /api/loans/{id}/return", func(w http.ResponseWriter, r *http.Request) {
 		if id, ok := pathID(w, r); ok {
-			db.mutate(w, r, `UPDATE loans SET returned_on = CURRENT_DATE
+			// After LENDING_TIMEZONE moves west, a recent checkout can be dated after today.
+			db.mutate(w, r, `UPDATE loans SET returned_on = GREATEST(CURRENT_DATE, checked_out_on)
                 WHERE id = $1 AND returned_on IS NULL RETURNING id`,
 				"This open loan no longer exists.", "Could not return this asset.", id)
 		}
@@ -280,7 +284,7 @@ func run(port int, demo bool) error {
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	db, err := openDatabase(ctx, dsn, demo)
+	db, err := openDatabase(ctx, dsn, os.Getenv("LENDING_TIMEZONE"), demo)
 	cancel()
 	if err != nil {
 		return fmt.Errorf("open PostgreSQL database: %w", err)
@@ -288,6 +292,16 @@ func run(port int, demo bool) error {
 	defer db.Close()
 
 	return serve(port, db.routes())
+}
+
+// allowedHost accepts only loopback names for the bound port, which blocks DNS rebinding.
+func allowedHost(host string, port int) bool {
+	suffix := ":" + strconv.Itoa(port)
+	if host == "127.0.0.1"+suffix || host == "localhost"+suffix {
+		return true
+	}
+	// Browsers omit the default HTTP port from the Host header.
+	return port == 80 && (host == "127.0.0.1" || host == "localhost")
 }
 
 // serve listens on loopback or the container interface and accepts only local host names.
@@ -303,16 +317,15 @@ func serve(port int, routes http.Handler) error {
 	}
 	defer listener.Close()
 
-	boundPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	addr := net.JoinHostPort("127.0.0.1", boundPort)
-	localhost := net.JoinHostPort("localhost", boundPort)
+	boundPort := listener.Addr().(*net.TCPAddr).Port
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(boundPort))
 	server := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Host != addr && r.Host != localhost {
+			if !allowedHost(r.Host, boundPort) {
 				http.Error(w, "Invalid host", http.StatusBadRequest)
 				return
 			}

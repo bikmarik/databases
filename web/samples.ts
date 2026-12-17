@@ -14,6 +14,7 @@ async function loadSample(replace = false): Promise<string | undefined> {
     }
     return loadSample(true);
   }
+  if (response.status === 503) throw new Error("Other changes are being saved. Try again in a moment.");
   if (!response.ok) throw new Error("Could not load a dataset. Try again.");
   const name: unknown = await response.json();
   if (typeof name !== "string" || !/^[a-z0-9-]+$/.test(name)) {

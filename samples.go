@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -18,6 +19,11 @@ import (
 var generateSQL string
 
 var errDeskPopulated = errors.New("the lending desk already contains records")
+
+var errDeskBusy = errors.New("other changes kept the lending desk locked")
+
+// sampleLockWait bounds how long a replacement keeps retrying while other writers hold the tables.
+var sampleLockWait = 5 * time.Second
 
 // sampleRequest distinguishes the first load from a confirmed replacement.
 type sampleRequest struct {
@@ -75,16 +81,40 @@ func (theme sampleTheme) generate(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// loadSample generates a dataset atomically and refuses unconfirmed replacements.
+// loadSample generates a dataset atomically and refuses unconfirmed replacements. While other
+// writers hold the tables it retries for up to sampleLockWait, then returns errDeskBusy.
 func (db *database) loadSample(ctx context.Context, theme sampleTheme, replace bool) error {
+	deadline := time.Now().Add(sampleLockWait)
+	for {
+		err := db.trySample(ctx, theme, replace)
+		var problem *pq.Error
+		if !errors.As(err, &problem) || problem.Code != "55P03" { // Not lock_not_available.
+			return err
+		}
+		if time.Now().After(deadline) {
+			return errDeskBusy
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+// trySample makes one attempt at loadSample's transaction.
+func (db *database) trySample(ctx context.Context, theme sampleTheme, replace bool) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	// Serialize writers so two simultaneous first loads cannot overwrite each other.
-	if _, err := tx.ExecContext(ctx, "LOCK TABLE equipment, members, loans IN EXCLUSIVE MODE"); err != nil {
+	// Serialize writers so two simultaneous first loads cannot overwrite each other. The tables
+	// are locked one at a time, and checkouts and deletes lock them in other orders, so waiting
+	// here while holding one of them could deadlock. NOWAIT fails instead, and the rollback
+	// releases whatever this attempt already held.
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE equipment, members, loans IN EXCLUSIVE MODE NOWAIT"); err != nil {
 		return err
 	}
 	if replace {
@@ -117,6 +147,11 @@ func (db *database) generateDataset(w http.ResponseWriter, r *http.Request) {
 	err := db.loadSample(r.Context(), theme, values.Replace)
 	if errors.Is(err, errDeskPopulated) {
 		writeError(w, http.StatusConflict, "Confirm before replacing the current records.")
+		return
+	}
+	if errors.Is(err, errDeskBusy) {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusServiceUnavailable, "Other changes are being saved. Try again in a moment.")
 		return
 	}
 	if err != nil {

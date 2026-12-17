@@ -6,14 +6,18 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 func TestSQLRoutesServeOnlyBundledScriptsAsUTF8Text(t *testing.T) {
@@ -44,6 +48,57 @@ func TestSQLRoutesServeOnlyBundledScriptsAsUTF8Text(t *testing.T) {
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/db/private.sql", nil))
 	if response.Code != http.StatusNotFound {
 		t.Errorf("GET /db/private.sql returned %d, want 404", response.Code)
+	}
+}
+
+func TestAllowedHostAcceptsOnlyLoopbackNamesForTheBoundPort(t *testing.T) {
+	for _, tt := range []struct {
+		host string
+		port int
+		want bool
+	}{
+		{"127.0.0.1:8080", 8080, true},
+		{"localhost:8080", 8080, true},
+		{"127.0.0.1:8081", 8080, false},
+		{"example.test:8080", 8080, false},
+		// Browsers omit the default port from the Host header.
+		{"127.0.0.1", 80, true},
+		{"localhost", 80, true},
+		{"127.0.0.1:80", 80, true},
+		{"127.0.0.1", 8080, false},
+		{"example.test", 80, false},
+	} {
+		if got := allowedHost(tt.host, tt.port); got != tt.want {
+			t.Errorf("allowedHost(%q, %d) = %v, want %v", tt.host, tt.port, got, tt.want)
+		}
+	}
+}
+
+func TestWritesRejectFieldsThatBelongToOtherForms(t *testing.T) {
+	// The database is never reached: each request must fail while decoding.
+	handler := (&database{}).routes()
+	for _, tt := range []struct{ path, body string }{
+		{"/api/equipment", `{"name":"Kit","category":"Audio","tag":"KIT-1","email":"a@example.test"}`},
+		{"/api/equipment", `{"name":"Kit","category":"Audio","tag":"KIT-1","dueOn":"2030-01-01"}`},
+		{"/api/members", `{"name":"Ann","email":"ann@example.test","tag":"KIT-1"}`},
+		{"/api/loans", `{"equipmentId":1,"memberId":1,"dueOn":"2030-01-01","name":"Ann"}`},
+	} {
+		t.Run(tt.path+" "+tt.body, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			func() {
+				defer func() {
+					if recover() != nil {
+						t.Fatal("request reached the database instead of failing validation")
+					}
+				}()
+				handler.ServeHTTP(response, req)
+			}()
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("got %d, want 400: %s", response.Code, response.Body)
+			}
+		})
 	}
 }
 
@@ -79,7 +134,7 @@ func TestDeskWorkflow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	path := postgresTestURL(t, ctx)
-	db, err := openDatabase(ctx, path, true)
+	db, err := openDatabase(ctx, path, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +216,7 @@ func TestDeskWorkflow(t *testing.T) {
 	}
 
 	// Open a second connection so the constraint is tested across independent writers.
-	other, err := openDatabase(ctx, path, false)
+	other, err := openDatabase(ctx, path, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +256,7 @@ func TestDeskWorkflow(t *testing.T) {
 	tempMember := create("/api/members", `{"name":"Temporary","email":"temp@example.test"}`)
 	expect(200, "DELETE", fmt.Sprintf("/api/members/%d", tempMember), "")
 
-	reopened, err := openDatabase(ctx, path, true)
+	reopened, err := openDatabase(ctx, path, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,10 +280,195 @@ func TestDeskWorkflow(t *testing.T) {
 	}
 }
 
+func TestLendingTimezoneReplacesAnyTimezoneInTheConnectionString(t *testing.T) {
+	for _, dsn := range []string{
+		"postgres://lendingdesk@localhost/lendingdesk?sslmode=disable&timezone=Etc/GMT%2B12",
+		"host=localhost dbname=lendingdesk sslmode=disable TimeZone=Etc/GMT+12",
+	} {
+		config, err := databaseConfig(dsn, "Pacific/Kiritimati")
+		if err != nil {
+			t.Fatal(err)
+		}
+		zones := map[string]string{}
+		for key, value := range config.Runtime {
+			if strings.EqualFold(key, "timezone") {
+				zones[key] = value
+			}
+		}
+		if len(zones) != 1 || zones["TimeZone"] != "Pacific/Kiritimati" {
+			t.Errorf("%s: time zone parameters %v, want only TimeZone=Pacific/Kiritimati", dsn, zones)
+		}
+	}
+}
+
+func TestTimezoneDecidesTheDeskDate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	path := postgresTestURL(t, ctx)
+	// These zones are 26 hours apart, so their dates differ at every moment.
+	ahead, err := openDatabase(ctx, path, "Pacific/Kiritimati", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ahead.Close()
+	behind, err := openDatabase(ctx, path, "Etc/GMT+12", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer behind.Close()
+
+	if _, err := ahead.ExecContext(ctx, `
+		WITH item AS (INSERT INTO equipment (name, category, tag) VALUES ('Kit', 'Audio', 'TZ-1') RETURNING id),
+		     person AS (INSERT INTO members (name, email) VALUES ('Ann', 'ann@example.test') RETURNING id)
+		INSERT INTO loans (equipment_id, member_id, due_on)
+		SELECT item.id, person.id, CURRENT_DATE FROM item, person`); err != nil {
+		t.Fatal(err)
+	}
+	early, err := ahead.snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := behind.snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if early.Today <= late.Today {
+		t.Fatalf("UTC+14 date %s is not after UTC-12 date %s", early.Today, late.Today)
+	}
+	if got := early.Loans[0].CheckedOutOn; got != early.Today {
+		t.Fatalf("checkout dated %s, want the configured zone's date %s", got, early.Today)
+	}
+
+	// Moving the desk to a zone further west must not block returning a loan whose checkout
+	// date is still in that zone's future.
+	var loanID int64
+	if err := behind.QueryRowContext(ctx, "SELECT id FROM loans").Scan(&loanID); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("/api/loans/%d/return", loanID), nil)
+	response := httptest.NewRecorder()
+	behind.routes().ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("return after moving the zone west: got %d: %s", response.Code, response.Body)
+	}
+
+	if invalid, err := openDatabase(ctx, path, "Not/AZone", false); err == nil {
+		invalid.Close()
+		t.Fatal("an unknown time zone was accepted")
+	}
+}
+
+// textConstraints lists the text-column check constraints with NOT VALID removed, so a migrated
+// schema can be compared with a new one.
+func textConstraints(t *testing.T, ctx context.Context, db *database) map[string]string {
+	t.Helper()
+	rows, err := db.QueryContext(ctx, `
+		SELECT conname, replace(pg_get_constraintdef(oid), ' NOT VALID', '')
+		FROM pg_constraint
+		WHERE contype = 'c' AND conrelid IN ('equipment'::regclass, 'members'::regclass)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	result := make(map[string]string)
+	for rows.Next() {
+		var name, definition string
+		if err := rows.Scan(&name, &definition); err != nil {
+			t.Fatal(err)
+		}
+		result[name] = definition
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestSchemaRejectsPaddedOrMultilineText(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	db, err := openDatabase(ctx, postgresTestURL(t, ctx), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, tt := range []struct {
+		query string
+		args  []any
+	}{
+		{"INSERT INTO equipment (name, category, tag) VALUES ($1, $2, $3)", []any{" Kit", "Audio", "PAD-1"}},
+		{"INSERT INTO equipment (name, category, tag) VALUES ($1, $2, $3)", []any{"Kit", "Audio", "PAD-2\t"}},
+		{"INSERT INTO equipment (name, category, tag) VALUES ($1, $2, $3)", []any{"Kit", "Au\ndio", "PAD-3"}},
+		{"INSERT INTO members (name, email) VALUES ($1, $2)", []any{"Ann", " ann@example.test"}},
+		{"INSERT INTO members (name, email) VALUES ($1, $2)", []any{"Ann\r", "ann@example.test"}},
+	} {
+		var problem *pq.Error
+		if _, err := db.ExecContext(ctx, tt.query, tt.args...); !errors.As(err, &problem) || problem.Code != "23514" {
+			t.Errorf("%q was not rejected by a check constraint: %v", tt.args, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO equipment (name, category, tag) VALUES ('Kit', 'Audio', 'OK-1')"); err != nil {
+		t.Fatalf("valid equipment rejected: %v", err)
+	}
+}
+
+func TestSnapshotRestoreMigratesToTheCurrentSchema(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	fresh, err := openDatabase(ctx, postgresTestURL(t, ctx), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	want := textConstraints(t, ctx, fresh)
+
+	path := postgresTestURL(t, ctx)
+	snapshot, err := os.ReadFile("db/snapshot.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("postgres", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.ExecContext(ctx, string(snapshot)); err != nil {
+		t.Fatalf("restore snapshot: %v", err)
+	}
+
+	db, err := openDatabase(ctx, path, "", false)
+	if err != nil {
+		t.Fatalf("open restored snapshot: %v", err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRowContext(ctx, "SELECT MAX(version) FROM lendingdesk_schema").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != schemaVersion {
+		t.Fatalf("restored snapshot is at schema version %d, want %d", version, schemaVersion)
+	}
+	state, err := db.snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Equipment) != 6 || len(state.Members) != 3 || len(state.Loans) != 3 {
+		t.Fatalf("restored records changed: %d items, %d members, %d loans",
+			len(state.Equipment), len(state.Members), len(state.Loans))
+	}
+	if got := textConstraints(t, ctx, db); !reflect.DeepEqual(got, want) {
+		t.Fatalf("migrated constraints differ from a new database:\n got %v\nwant %v", got, want)
+	}
+}
+
 func postgresTestURL(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
+		// CI sets REQUIRE_TEST_DB so the integration tests can't pass by skipping.
+		if os.Getenv("REQUIRE_TEST_DB") != "" {
+			t.Fatal("REQUIRE_TEST_DB is set but TEST_DATABASE_URL is empty")
+		}
 		t.Skip("set TEST_DATABASE_URL to run PostgreSQL integration tests")
 	}
 	target, err := url.Parse(dsn)

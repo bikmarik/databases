@@ -4,23 +4,50 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Database schema · Lending Desk</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-8 -8 52 52'%3E%3Crect x='-8' y='-8' width='52' height='52' rx='14' fill='%23274fe0'/%3E%3Cpath fill='white' d='M1 5h20V0l14 10-14 10v-5H1zM35 21v10H15v5L1 26l14-10v5z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/desk.css">
   <script type="module" src="/samples.js"></script>
 </head>
 <body>
-  <header class="masthead">
+  <header class="masthead" id="masthead">
     <div class="container">
       <a class="brand" href="/#home" aria-label="Lending Desk home">
-        <svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true"><path d="M1 5h20V0l14 10-14 10v-5H1zM35 21v10H15v5L1 26l14-10v5z"/></svg>
+        <svg width="38" height="38" viewBox="-8 -8 52 52" aria-hidden="true">
+          <path d="M1 5h20V0l14 10-14 10v-5H1zM35 21v10H15v5L1 26l14-10v5z"/>
+        </svg>
         Lending Desk
       </a>
       <nav aria-label="Workspace">
-        <a href="/#inventory">Inventory</a>
-        <a href="/#loans">Loans</a>
-        <a href="/#members">Members</a>
+        <a href="/#home" data-view="home">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.7"/><rect x="14" y="3" width="7" height="7" rx="1.7"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.7"/><rect x="14" y="14" width="7" height="7" rx="1.7"/>
+          </svg>
+          Dashboard
+        </a>
+        <a href="/#inventory" data-view="inventory">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/>
+          </svg>
+          Inventory
+        </a>
+        <a href="/#loans" data-view="loans">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="16" rx="3"/>
+            <path d="M7 3v4m10-4v4M3 10h18m-13 5h.1m4 0h.1m4 0h.1"/>
+          </svg>
+          Loans
+        </a>
+        <a href="/#members" data-view="members">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="9" cy="8" r="4"/><path d="M2 20v-1a6 6 0 0 1 6-5h2a6 6 0 0 1 6 5v1m0-16a4 4 0 0 1 0 8m1 2a6 6 0 0 1 5 6"/>
+          </svg>
+          Members
+        </a>
       </nav>
     </div>
   </header>
+
   <main class="container schema">
     <h1>Database schema</h1>
     <p>Each loan connects one item to one member. Both can appear in many loans over time.</p>

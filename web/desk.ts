@@ -51,7 +51,8 @@ function node<K extends keyof HTMLElementTagNameMap>(
 
 const home = element("home");
 const deskDate = element<HTMLTimeElement>("desk-date");
-const masthead = element("masthead");
+const homeError = element("home-error");
+const homeRetry = element<HTMLButtonElement>("home-retry");
 const register = element("register");
 const title = element<HTMLHeadingElement>("page-title");
 const primary = element<HTMLButtonElement>("primary");
@@ -97,17 +98,49 @@ let loadFailed = false;
 let busy = false;
 let save: ((data: FormData) => Promise<void>) | undefined;
 
-async function request<T>(path: string, method = "GET", data?: object): Promise<T> {
+/** Send JSON to the local API and leave response validation to the caller. */
+async function request(path: string, method = "GET", data?: object): Promise<unknown> {
   const response = await fetch(path, {
     method,
     headers: data ? { "Content-Type": "application/json" } : undefined,
     body: data ? JSON.stringify(data) : undefined,
   });
-  const result = await response.json().catch(() => undefined);
+  const result: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
-    throw new Error(result?.error ?? `Request failed (${response.status}).`);
+    const message = isRecord(result) && typeof result.error === "string" ? result.error : undefined;
+    throw new Error(message ?? `Request failed (${response.status}).`);
   }
-  return result as T;
+  return result;
+}
+
+/** Narrow an API value before checking its fields. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/** Accept calendar dates that can be formatted without changing the day. */
+function isDay(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value);
+}
+
+/** Check that the dashboard and registers can read a complete snapshot from the API. */
+function isDesk(data: unknown): data is Desk {
+  return isRecord(data) && isDay(data.today) &&
+    Array.isArray(data.equipment) && data.equipment.every(item =>
+      isRecord(item) && Number.isSafeInteger(item.id) && typeof item.name === "string" &&
+      typeof item.category === "string" && typeof item.tag === "string" &&
+      (item.status === "Available" || item.status === "On loan" || item.status === "Overdue")) &&
+    Array.isArray(data.members) && data.members.every(person =>
+      isRecord(person) && Number.isSafeInteger(person.id) && typeof person.name === "string" &&
+      typeof person.email === "string" && Number.isSafeInteger(person.openLoans)) &&
+    Array.isArray(data.loans) && data.loans.every(loan =>
+      isRecord(loan) && Number.isSafeInteger(loan.id) && typeof loan.asset === "string" &&
+      typeof loan.tag === "string" && typeof loan.member === "string" &&
+      isDay(loan.checkedOutOn) && isDay(loan.dueOn) &&
+      (loan.returnedOn === "" || isDay(loan.returnedOn)) &&
+      (loan.status === "On loan" || loan.status === "Overdue" || loan.status === "Returned"));
 }
 
 function showNotice(message = "", error = false): void {
@@ -116,12 +149,39 @@ function showNotice(message = "", error = false): void {
   notice.hidden = !message;
 }
 
+/** Keep each dashboard link in sync with the corresponding unfiltered register. */
+function renderDashboard(desk: Desk | undefined): void {
+  homeError.hidden = !loadFailed;
+  if (!desk) {
+    deskDate.removeAttribute("datetime");
+    deskDate.textContent = "";
+    for (const name of Object.keys(views)) {
+      element(`${name}-total`).textContent = "—";
+      element(`${name}-summary`).textContent = "";
+    }
+    return;
+  }
+
+  deskDate.dateTime = desk.today;
+  deskDate.textContent = displayDate(desk.today, true);
+  const available = desk.equipment.filter(item => item.status === "Available").length;
+  const open = desk.loans.filter(loan => loan.status !== "Returned").length;
+  const overdue = desk.loans.filter(loan => loan.status === "Overdue").length;
+  const borrowing = desk.members.filter(person => person.openLoans > 0).length;
+  element("inventory-total").textContent = String(desk.equipment.length);
+  element("inventory-summary").textContent = `${available} available`;
+  element("loans-total").textContent = String(desk.loans.length);
+  element("loans-summary").textContent = open ? `${open} open · ${overdue} overdue` : "None open";
+  element("members-total").textContent = String(desk.members.length);
+  element("members-summary").textContent = `${borrowing} borrowing`;
+}
+
 /** Counts reloads so a slow, older response cannot overwrite a newer one. */
 let latestRefresh = 0;
 /** The newest reload, which superseded reloads settle with instead of their own result. */
 let newestRefresh: Promise<void> = Promise.resolve();
 
-/** Reload the registers and home date, settling with the outcome of the newest reload. */
+/** Refresh the dashboard and registers, settling with the outcome of the newest reload. */
 function refresh(): Promise<void> {
   const current = ++latestRefresh;
   // loadDesk pauses at its first await, so this assignment always precedes any superseded check.
@@ -131,25 +191,27 @@ function refresh(): Promise<void> {
 
 /** Apply one /api/desk response unless a newer reload has started, clearing stale data on failure. */
 async function loadDesk(current: number): Promise<void> {
+  homeRetry.disabled = true;
   try {
-    const loaded = await request<Desk>("/api/desk");
+    const loaded = await request("/api/desk");
     if (current !== latestRefresh) return newestRefresh;
+    if (!isDesk(loaded)) throw new Error("Unexpected response from the server.");
     state = loaded;
-    deskDate.dateTime = state.today;
-    deskDate.textContent = displayDate(state.today);
     inventoryFilters(state.equipment);
     loadFailed = false;
   } catch (error) {
     // A newer reload owns the view; settle with its result instead.
     if (current !== latestRefresh) return newestRefresh;
     state = undefined;
-    deskDate.removeAttribute("datetime");
-    deskDate.textContent = "";
     loadFailed = true;
     showNotice(`Could not load the lending desk. ${errorMessage(error)}`, true);
     throw error;
   } finally {
-    if (current === latestRefresh) render();
+    if (current === latestRefresh) {
+      homeRetry.disabled = false;
+      renderDashboard(state);
+      render();
+    }
   }
 }
 
@@ -180,9 +242,11 @@ function row(...cells: HTMLTableCellElement[]): HTMLTableRowElement {
   return result;
 }
 
-function displayDate(day: string): string {
+/** Format a calendar date without a time zone shift, including the weekday on the dashboard. */
+function displayDate(day: string, includeWeekday = false): string {
   if (!day) return "—";
   return new Intl.DateTimeFormat("en", {
+    weekday: includeWeekday ? "long" : undefined,
     day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
   }).format(new Date(`${day}T00:00:00Z`));
 }
@@ -307,12 +371,16 @@ function render(): void {
   body.replaceChildren(...rows);
 }
 
-/** Show a register for known links, or the homepage for empty and unknown routes. */
+/** Select the current navigation link and show the dashboard for empty or unknown routes. */
 function navigate(): void {
   const hash = location.hash.slice(1);
   const isRegister = hash === "inventory" || hash === "loans" || hash === "members";
   home.hidden = isRegister;
-  masthead.hidden = register.hidden = !isRegister;
+  register.hidden = !isRegister;
+  for (const link of document.querySelectorAll<HTMLAnchorElement>("nav [data-view]")) {
+    if (link.dataset.view === (isRegister ? hash : "home")) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
   if (!isRegister) {
     document.title = "Lending Desk";
     return;
@@ -320,10 +388,6 @@ function navigate(): void {
   view = hash;
   document.title = `${views[view].title} · Lending Desk`;
   if (!loadFailed && !notice.classList.contains("error")) showNotice();
-  for (const link of document.querySelectorAll<HTMLAnchorElement>("nav [data-view]")) {
-    if (link.dataset.view === view) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
   search.value = "";
   filter.replaceChildren(new Option("All statuses", ""), ...views[view].filters.map(value => new Option(value, value)));
   filter.hidden = view !== "loans";
@@ -477,11 +541,14 @@ primary.addEventListener("click", () => {
 });
 search.addEventListener("input", render);
 filter.addEventListener("change", render);
-window.addEventListener("hashchange", navigate);
+window.addEventListener("hashchange", () => {
+  navigate();
+  window.scrollTo(0, 0);
+});
 navigate();
 void refresh().catch(() => {});
 
-/** Clear old filters and reload the registers after a sample replaces the data. */
+/** Reset filters and refresh the dashboard and registers after a retry or dataset change. */
 async function reloadDataset(): Promise<void> {
   search.value = "";
   filter.value = "";
@@ -490,3 +557,4 @@ async function reloadDataset(): Promise<void> {
 }
 
 window.addEventListener("datasetloaded", () => void reloadDataset().catch(() => {}));
+homeRetry.addEventListener("click", () => void reloadDataset().catch(() => {}));

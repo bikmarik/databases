@@ -4,136 +4,283 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lending Desk</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-8 -8 52 52'%3E%3Crect x='-8' y='-8' width='52' height='52' rx='14' fill='%23274fe0'/%3E%3Cpath fill='white' d='M1 5h20V0l14 10-14 10v-5H1zM35 21v10H15v5L1 26l14-10v5z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/desk.css">
   <script type="module" src="/desk.js"></script>
   <script type="module" src="/samples.js"></script>
 </head>
 <body>
-  <!-- Shared artwork for the brand and the equipment illustrations. -->
+  <!-- Shared marks use the surrounding text color for contrast in every state. -->
   <svg class="artwork" aria-hidden="true" width="0" height="0">
     <defs>
-      <path id="mark" d="M1 5h20V0l14 10-14 10v-5H1zM35 21v10H15v5L1 26l14-10v5z"/>
-      <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
-        <path d="M0 0V4" stroke="white" stroke-width="1.5"/>
-      </pattern>
-      <path id="arrow" d="M3 12h17m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <path id="arrow" d="M5 19 19 5M6 5h13v13"/>
+      <g id="calendar">
+        <rect x="3" y="5" width="18" height="16" rx="3"/>
+        <path d="M7 3v4m10-4v4M3 10h18m-13 5h.1m4 0h.1m4 0h.1"/>
+      </g>
+      <!-- Soft contact shadows are shared by all three product drawings. -->
+      <filter id="soft-shadow" x="-50%" y="-100%" width="200%" height="300%">
+        <feGaussianBlur stdDeviation="6"/>
+      </filter>
+      <linearGradient id="silver" x2=".25" y2="1">
+        <stop stop-color="#fff"/><stop offset=".35" stop-color="#d5dff6"/>
+        <stop offset=".72" stop-color="#909fc4"/><stop offset="1" stop-color="#ebf0ff"/>
+      </linearGradient>
+      <linearGradient id="steel">
+        <stop stop-color="#798aaa"/><stop offset=".24" stop-color="#f4f8ff"/>
+        <stop offset=".48" stop-color="#fff"/><stop offset=".8" stop-color="#becbe6"/><stop offset="1" stop-color="#7784a6"/>
+      </linearGradient>
+      <linearGradient id="enamel" x2=".5" y2="1">
+        <stop stop-color="#fff"/><stop offset=".6" stop-color="#fafbff"/><stop offset="1" stop-color="#e8eaf7"/>
+      </linearGradient>
     </defs>
   </svg>
 
+  <!-- Keep all four views within reach when browsing long registers. -->
+  <header class="masthead" id="masthead">
+    <div class="container">
+      <a class="brand" href="#home" aria-label="Lending Desk home">
+        <svg width="38" height="38" viewBox="-8 -8 52 52" aria-hidden="true">
+          <path d="M1 5h20V0l14 10-14 10v-5H1zM35 21v10H15v5L1 26l14-10v5z"/>
+        </svg>
+        Lending Desk
+      </a>
+      <nav aria-label="Workspace">
+        <a href="#home" data-view="home">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.7"/><rect x="14" y="3" width="7" height="7" rx="1.7"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.7"/><rect x="14" y="14" width="7" height="7" rx="1.7"/>
+          </svg>
+          Dashboard
+        </a>
+        <a href="#inventory" data-view="inventory">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/>
+          </svg>
+          Inventory
+        </a>
+        <a href="#loans" data-view="loans">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#calendar"/></svg>
+          Loans
+        </a>
+        <a href="#members" data-view="members">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="9" cy="8" r="4"/><path d="M2 20v-1a6 6 0 0 1 6-5h2a6 6 0 0 1 6 5v1m0-16a4 4 0 0 1 0 8m1 2a6 6 0 0 1 5 6"/>
+          </svg>
+          Members
+        </a>
+      </nav>
+    </div>
+  </header>
+
   <main class="container home" id="home">
-    <header class="intro">
+    <header class="page-header">
       <div>
-        <h1 class="brand">
-          <svg width="48" height="48" viewBox="0 0 36 36" aria-hidden="true"><use href="#mark"/></svg>
-          Lending Desk
-        </h1>
+        <h1>Dashboard</h1>
         <p>Track who has each item and when it’s due.</p>
       </div>
-      <time id="desk-date"></time>
+      <div class="desk-date">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#calendar"/></svg>
+        <time id="desk-date"></time>
+      </div>
     </header>
+    <div class="notice error" id="home-error" role="alert" hidden>
+      Could not load the latest counts.
+      <button class="button" type="button" id="home-retry">Retry</button>
+    </div>
 
-    <!-- Each drawing is part of the link, leaving a single focus stop per register. -->
-    <nav class="destinations" aria-label="Open a workspace">
-      <a href="#inventory">
-        <svg class="drawing" viewBox="0 0 220 160" aria-hidden="true">
-          <!-- Camera body, textured grip and lens barrel -->
-          <g transform="rotate(-10 110 80)">
-            <path fill="url(#hatch)" stroke="none" d="M34 64h156v65H34z"/>
-            <rect x="41" y="35" width="22" height="12" rx="3"/>
-            <path d="M44 38h16m83 3v-6h18v6"/>
-            <path d="M30 50q0-7 7-7h42l9-15h42l9 15h34q7 0 7 7v62q0 7-7 7H37q-7 0-7-7z"/>
-            <path fill="white" d="M31 62V50q0-6 6-6h43l9-15h40l9 15h35q6 0 6 6v12z"/>
-            <path class="reverse" d="M44 53h15m45-14h11m32 14h21" stroke-width="5"/>
-            <path d="M30 108h150M63 63v45"/>
-            <path fill="url(#hatch)" stroke="none" d="M31 63h31v44H31z"/>
-            <circle cx="158" cy="79" r="5"/>
-            <circle cx="110" cy="85" r="43"/>
-            <circle cx="114" cy="90" r="43" fill="url(#hatch)"/>
-            <circle cx="119" cy="93" r="42"/>
-            <circle cx="119" cy="93" r="35" stroke-width="4"/>
-            <circle cx="119" cy="93" r="25"/>
-            <path d="M102 91a17 17 0 0 1 17-15m15 22a16 16 0 0 1-7 9" fill="none" stroke-linecap="round"/>
-            <circle cx="127" cy="85" r="4" fill="white"/>
-          </g>
-        </svg>
-        <span>Inventory</span>
-        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>
-      </a>
-      <a href="#loans">
-        <svg class="drawing" viewBox="0 0 220 160" aria-hidden="true">
-          <!-- Bound calendar and clock -->
-          <g transform="rotate(-10 100 80)">
-            <rect x="46" y="42" width="122" height="92" rx="6" fill="url(#hatch)" stroke="none"/>
-            <rect x="38" y="32" width="122" height="94" rx="6"/>
-            <rect x="38" y="26" width="122" height="94" rx="6"/>
-            <path fill="white" d="M38 52V32q0-6 6-6h110q6 0 6 6v20z"/>
-            <g stroke-width="2">
-              <rect x="54" y="18" width="7" height="21" rx="3.5"/>
-              <rect x="81" y="18" width="7" height="21" rx="3.5"/>
-              <rect x="108" y="18" width="7" height="21" rx="3.5"/>
-              <rect x="135" y="18" width="7" height="21" rx="3.5"/>
+    <!-- Each illustration belongs to its register link, with a single focus stop. -->
+    <nav class="destinations" aria-label="Register summaries">
+      <a class="inventory" href="#inventory">
+        <span class="destination-name">Inventory<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use href="#arrow"/></svg></span>
+        <strong id="inventory-total">—</strong>
+        <span class="summary" id="inventory-summary"></span>
+        <svg class="drawing" viewBox="0 0 230 190" aria-hidden="true">
+          <defs>
+            <linearGradient id="camera-blue" x2=".3" y2="1">
+              <stop stop-color="#86baff"/><stop offset=".32" stop-color="#528dff"/><stop offset="1" stop-color="#2652cb"/>
+            </linearGradient>
+            <linearGradient id="camera-side" x2=".1" y2="1">
+              <stop stop-color="#96baff"/><stop offset=".25" stop-color="#2f5ed2"/><stop offset=".9" stop-color="#1f3792"/><stop offset="1" stop-color="#5472bc"/>
+            </linearGradient>
+            <linearGradient id="barrel" x2=".7" y2="1">
+              <stop stop-color="#2c4174"/><stop offset=".25" stop-color="#8dace3"/><stop offset=".46" stop-color="#25315b"/>
+              <stop offset=".75" stop-color="#0c1537"/><stop offset="1" stop-color="#51689e"/>
+            </linearGradient>
+            <radialGradient id="lens" cx=".62" cy=".38" r=".7">
+              <stop stop-color="#111333"/><stop offset=".38" stop-color="#182760"/>
+              <stop offset=".64" stop-color="#3450ac"/><stop offset=".8" stop-color="#705cdd"/><stop offset="1" stop-color="#131934"/>
+            </radialGradient>
+            <pattern id="grip" width="4" height="4" patternUnits="userSpaceOnUse">
+              <circle cx="1.5" cy="1.5" r="1" fill="#0f3282" opacity=".4"/>
+              <path d="M1 3h1" stroke="white" opacity=".4"/>
+            </pattern>
+          </defs>
+          <ellipse cx="113" cy="163" rx="68" ry="10" fill="#234fae" opacity=".28" filter="url(#soft-shadow)"/>
+          <g transform="rotate(10 114 99)">
+            <!-- Milled aluminum top plate, shutter button and mode dial. -->
+            <path fill="url(#silver)" d="M23 58q0-6 7-11l17-12q5-3 12-3h139q10 0 10 10v72q0 7-6 12l-17 14H38z"/>
+            <g transform="translate(174 32)">
+              <rect x="-18" width="36" height="11" rx="3" fill="url(#steel)"/>
+              <path d="M-16 5h32" stroke="#5f6e93" stroke-width="7" stroke-dasharray="1 2"/>
+              <ellipse rx="18" ry="4" fill="#edf4ff" stroke="#fff"/>
+              <ellipse rx="13" ry="2.4" fill="#bacbe6"/><path d="M0 0h9" stroke="#495980" stroke-width="1.5"/>
             </g>
-            <path d="M52 68h96m-96 17h96m-96 17h52" stroke-dasharray="10 11" stroke-width="7"/>
+            <rect x="46" y="32" width="24" height="10" rx="4" fill="url(#steel)"/>
+            <ellipse cx="58" cy="33" rx="12" ry="3.5" fill="#fff"/>
+            <ellipse cx="58" cy="33" rx="9" ry="2.5" fill="#fa8262"/>
+            <path d="m79 49 11-20 19-13h38l13 17-18 17z" fill="#899fc4"/>
+            <path d="m90 29 19-13h38l-17 13z" fill="#edf5ff"/>
+            <!-- Raised blue grip and lens mount. -->
+            <path d="M180 66 208 46v68q0 10-8 15l-17 12z" fill="url(#camera-side)"/>
+            <rect x="23" y="50" width="165" height="94" rx="12" fill="url(#camera-blue)"/>
+            <path d="M23 74V60q0-11 12-11h44l10-18q1-3 6-3h32q4 0 6 4l10 17h35q10 0 10 11v14z" fill="url(#enamel)" stroke="#fff"/>
+            <rect x="95" y="36" width="31" height="12" rx="3" fill="#859bb8"/>
+            <rect x="98" y="38" width="25" height="7" rx="1" fill="#fbfcff"/>
+            <path d="M100 41h21" stroke="#bcd5ff" stroke-width="6" stroke-dasharray="1.5 2"/>
+            <rect x="150" y="56" width="23" height="8" rx="3" fill="#3e5177"/>
+            <rect x="153" y="57" width="12" height="3" rx="1.5" fill="#8aaeff"/>
+            <rect x="17" y="64" width="43" height="82" rx="12" fill="url(#camera-blue)" stroke="#b2d6ff" stroke-width="1.5"/>
+            <rect x="18" y="65" width="41" height="80" rx="11" fill="url(#grip)"/>
+            <rect x="164" y="83" width="12" height="12" rx="6" fill="url(#steel)"/>
+            <circle cx="170" cy="89" r="4" fill="#2f51b2"/>
+            <path d="M159 129h17" stroke="#cedfff" stroke-width="4" stroke-linecap="round"/>
+            <!-- Ridged focusing ring, recessed optical elements and lens reflections. -->
+            <circle cx="113" cy="99" r="52" fill="url(#silver)" stroke="#eef7ff" stroke-width="2"/>
+            <path d="M80 61a50 50 0 0 1 68 74l-15 14L66 74z" fill="url(#barrel)"/>
+            <circle cx="98" cy="112" r="50" fill="url(#barrel)" stroke="#a7c6fa"/>
+            <circle cx="98" cy="112" r="45" fill="#152247" stroke="#869bca" stroke-width="6" stroke-dasharray="1.3 2.5"/>
+            <circle cx="98" cy="112" r="40" stroke="#040e29" stroke-width="4" fill="#202e53"/>
+            <circle cx="98" cy="112" r="34" fill="url(#lens)" stroke="#4d79d2" stroke-width="2"/>
+            <circle cx="98" cy="112" r="23" stroke="#0b153d" stroke-width="4" fill="#1b2f75"/>
+            <circle cx="98" cy="112" r="14" fill="#070d2b"/>
+            <ellipse cx="85" cy="97" rx="13" ry="7" transform="rotate(-37 85 97)" fill="#bbdfff" opacity=".9"/>
+            <circle cx="110" cy="119" r="4" fill="#f2f4ff"/>
+            <path d="M102 141q18-3 23-18" stroke="#97bdff" stroke-width="3" stroke-linecap="round" fill="none"/>
           </g>
-          <circle cx="150" cy="105" r="38" fill="url(#hatch)" stroke="none"/>
-          <circle cx="144" cy="100" r="38"/>
-          <circle cx="144" cy="100" r="32" fill="white"/>
-          <path class="reverse" d="M144 72v5m28 23h-5m-23 28v-5m-28-23h5m23-18v18l13 8" stroke-width="3"/>
-          <circle cx="144" cy="100" r="3" stroke="none"/>
         </svg>
-        <span>Loans</span>
-        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>
       </a>
-      <a href="#members">
-        <svg class="drawing" viewBox="0 0 220 160" aria-hidden="true">
-          <!-- Two library cards, with a portrait and barcode -->
-          <g transform="rotate(10 120 70)">
-            <rect x="50" y="27" width="136" height="86" rx="7"/>
-            <path d="M50 46h136" stroke-width="13"/>
+      <a class="loans" href="#loans">
+        <span class="destination-name">Loans<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use href="#arrow"/></svg></span>
+        <strong id="loans-total">—</strong>
+        <span class="summary" id="loans-summary"></span>
+        <svg class="drawing" viewBox="0 0 230 190" aria-hidden="true">
+          <defs>
+            <linearGradient id="apricot" x2=".3" y2="1">
+              <stop stop-color="#ffcc80"/><stop offset=".45" stop-color="#ff9942"/><stop offset="1" stop-color="#f36b2c"/>
+            </linearGradient>
+            <linearGradient id="clock-case" x2=".4" y2="1">
+              <stop stop-color="#ffb752"/><stop offset=".25" stop-color="#ffe8ac"/><stop offset=".47" stop-color="#ffae40"/>
+              <stop offset=".75" stop-color="#f6781d"/><stop offset="1" stop-color="#fba141"/>
+            </linearGradient>
+            <g id="binding">
+              <circle r="7" fill="#b9400c" cy="39"/>
+              <rect x="-4.5" y="12" width="9" height="30" rx="4.5" fill="url(#steel)" stroke="#fff" stroke-width=".6"/>
+            </g>
+            <g id="week">
+              <rect width="15" height="11" rx="3"/><rect x="24" width="15" height="11" rx="3"/>
+              <rect x="48" width="15" height="11" rx="3"/><rect x="72" width="15" height="11" rx="3"/>
+              <rect x="96" width="15" height="11" rx="3"/>
+            </g>
+            <path id="tick" d="M0-29v4" stroke="#826045" stroke-width="2.5" stroke-linecap="round"/>
+          </defs>
+          <ellipse cx="124" cy="165" rx="78" ry="9" fill="#ae520f" opacity=".26" filter="url(#soft-shadow)"/>
+          <g transform="rotate(-10 110 98)">
+            <!-- Raised binding, a stack of pages and the highlighted due date. -->
+            <rect x="39" y="34" width="154" height="126" rx="16" fill="#dc5b23"/>
+            <rect x="36" y="31" width="153" height="125" rx="15" fill="#ffd5af"/>
+            <rect x="34" y="27" width="153" height="125" rx="15" fill="#fff1db" stroke="#ecb590"/>
+            <rect x="30" y="24" width="153" height="124" rx="15" fill="url(#enamel)" stroke="#efb78b"/>
+            <path d="M30 62V39q0-15 15-15h123q15 0 15 15v23z" fill="url(#apricot)" stroke="#ffdba7"/>
+            <use href="#binding" x="54"/><use href="#binding" x="89"/><use href="#binding" x="124"/><use href="#binding" x="159"/>
+            <g fill="#d6dae6">
+              <use href="#week" x="51" y="75"/><use href="#week" x="51" y="97"/><use href="#week" x="51" y="119"/>
+            </g>
+            <rect x="73" y="94" width="19" height="17" rx="5" fill="url(#apricot)"/>
+            <path d="m78 103 3 3 6-7" fill="none" stroke="white" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>
           </g>
-          <g transform="rotate(-10 100 90)">
-            <rect x="40" y="51" width="144" height="88" rx="7" fill="url(#hatch)" stroke="none"/>
-            <rect x="32" y="43" width="144" height="88" rx="7"/>
-            <rect x="44" y="58" width="49" height="58" rx="2" fill="white"/>
-            <circle cx="68.5" cy="79" r="12"/>
-            <path d="M48 116a20.5 22 0 0 1 41 0z"/>
-            <path d="M106 65h56m-56 12h37" stroke-width="4"/>
-            <path d="M106 104h57" stroke-width="19" stroke-dasharray="2 2 4 3 2 2 1 2 4 4 1 3 2 1 4 2"/>
+          <!-- Clock with a beveled rim and twelve raised hour marks. -->
+          <g transform="translate(159 125)">
+            <circle cx="-5" cy="3" r="42" fill="#70361c" opacity=".21" filter="url(#soft-shadow)"/>
+            <circle cx="4" cy="2" r="46" fill="#e66222"/>
+            <circle r="46" fill="url(#clock-case)" stroke="#ffeac9" stroke-width="1.8"/>
+            <circle r="37" fill="url(#enamel)" stroke="#d56522" stroke-width="2"/>
+            <use href="#tick"/><use href="#tick" transform="rotate(30)"/><use href="#tick" transform="rotate(60)"/>
+            <use href="#tick" transform="rotate(90)"/><use href="#tick" transform="rotate(120)"/><use href="#tick" transform="rotate(150)"/>
+            <use href="#tick" transform="rotate(180)"/><use href="#tick" transform="rotate(210)"/><use href="#tick" transform="rotate(240)"/>
+            <use href="#tick" transform="rotate(270)"/><use href="#tick" transform="rotate(300)"/><use href="#tick" transform="rotate(330)"/>
+            <path d="M-12-9 0 0l15-14" fill="none" stroke="#3a2b32" stroke-width="4.5" stroke-linecap="round"/>
+            <path d="M5-6-15 18" stroke="#fa6437" stroke-width="1.9" stroke-linecap="round"/>
+            <circle r="4" fill="#fb692b"/>
           </g>
         </svg>
-        <span>Members</span>
-        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg>
+      </a>
+      <a class="members" href="#members">
+        <span class="destination-name">Members<svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use href="#arrow"/></svg></span>
+        <strong id="members-total">—</strong>
+        <span class="summary" id="members-summary"></span>
+        <svg class="drawing" viewBox="0 0 230 190" aria-hidden="true">
+          <defs>
+            <linearGradient id="violet" x1=".2" x2=".6" y2="1">
+              <stop stop-color="#cab8ff"/><stop offset=".4" stop-color="#a887ff"/>
+              <stop offset=".88" stop-color="#7948df"/><stop offset="1" stop-color="#6331c6"/>
+            </linearGradient>
+            <linearGradient id="pass" x1=".15" x2=".65" y2="1">
+              <stop stop-color="#fff"/><stop offset=".48" stop-color="#f7f5ff"/><stop offset="1" stop-color="#dbd3ff"/>
+            </linearGradient>
+            <radialGradient id="portrait" cx=".32" cy=".18" r=".9">
+              <stop stop-color="#fff"/><stop offset=".6" stop-color="#f5edff"/><stop offset="1" stop-color="#d1bcff"/>
+            </radialGradient>
+          </defs>
+          <ellipse cx="116" cy="163" rx="72" ry="10" fill="#5227aa" opacity=".26" filter="url(#soft-shadow)"/>
+          <!-- Magnetic stripe and security foil on the back card. -->
+          <g transform="rotate(13 125 82)">
+            <rect x="46" y="30" width="159" height="105" rx="14" fill="#623daa"/>
+            <rect x="46" y="25" width="159" height="105" rx="14" fill="url(#violet)" stroke="#d7c4ff" stroke-width="2"/>
+            <path d="M46 54h159" stroke="#4d299a" stroke-width="18"/>
+            <rect x="157" y="76" width="34" height="19" rx="5" fill="url(#silver)"/>
+          </g>
+          <g transform="rotate(-11 105 105)">
+            <!-- Rounded laminate with a raised portrait, identity lines and barcode. -->
+            <rect x="25" y="57" width="164" height="110" rx="16" fill="#643aba" opacity=".25" filter="url(#soft-shadow)"/>
+            <rect x="21" y="55" width="166" height="109" rx="16" fill="#9580e0"/>
+            <rect x="20" y="52" width="166" height="109" rx="16" fill="#c3b3fb"/>
+            <rect x="18" y="48" width="166" height="109" rx="16" fill="url(#pass)" stroke="#fff" stroke-width="2"/>
+            <rect x="81" y="56" width="40" height="6" rx="3" fill="#8d70ce"/>
+            <rect x="33" y="73" width="55" height="69" rx="10" fill="url(#violet)" stroke="#e5d7ff" stroke-width="2"/>
+            <circle cx="60.5" cy="96" r="13.5" fill="url(#portrait)"/>
+            <path d="M40 130q1-17 20.5-17T81 130q0 4-4 4H44q-4 0-4-4" fill="url(#portrait)"/>
+            <path d="M105 82h55" stroke="#8154df" stroke-width="9" stroke-linecap="round"/>
+            <path d="M104 99h40m-40 11h58" stroke="#b4a1ef" stroke-width="5" stroke-linecap="round"/>
+            <path d="M101 132h63" stroke="#6543b2" stroke-width="16" stroke-dasharray="2 2 4 3 2 2 1 2 4 4 1 3 2 1 4 2"/>
+          </g>
+        </svg>
       </a>
     </nav>
 
     <section class="diagram" aria-labelledby="diagram-title">
-      <h2 id="diagram-title">Database schema</h2>
-      <!-- Use the live vector document for text rendering and keep an image fallback. -->
+      <header class="diagram-heading">
+        <h2 id="diagram-title">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <ellipse cx="12" cy="5" rx="8" ry="3"/>
+            <path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>
+          </svg>
+          Database schema
+        </h2>
+        <dl class="schema-legend" aria-label="Database notation">
+          <div><dt>PK</dt><dd>Primary key</dd></div>
+          <div><dt>FK</dt><dd>Foreign key</dd></div>
+          <div><dt>0..*</dt><dd>Zero or more</dd></div>
+        </dl>
+      </header>
+      <!-- The embedded SVG lays out the entities vertically on narrow screens. -->
       <object class="schema-image" type="image/svg+xml" data="/schema.svg" role="img" aria-label="Each loan references one item and one member. Each item and member can have zero or more loans." tabindex="-1">
         <img src="/schema.svg" alt="Each loan references one item and one member. Each item and member can have zero or more loans.">
       </object>
-      <dl class="schema-legend" aria-label="Database notation">
-        <div><dt>PK</dt><dd>Primary key</dd></div>
-        <div><dt>FK</dt><dd>Foreign key</dd></div>
-        <div><dt>0..*</dt><dd>Zero or more</dd></div>
-      </dl>
     </section>
   </main>
 
   <!-- The three registers share search, status filters and one editor. -->
-  <header class="masthead" id="masthead" hidden>
-    <div class="container">
-      <a class="brand" href="#home" aria-label="Lending Desk home">
-        <svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true"><use href="#mark"/></svg>
-        Lending Desk
-      </a>
-      <nav aria-label="Workspace">
-        <a href="#inventory" data-view="inventory">Inventory</a>
-        <a href="#loans" data-view="loans">Loans</a>
-        <a href="#members" data-view="members">Members</a>
-      </nav>
-    </div>
-  </header>
   <main class="container" id="register" hidden>
     <header class="page-header">
       <h1 id="page-title">Inventory</h1>

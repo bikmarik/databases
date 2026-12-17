@@ -23,8 +23,11 @@ containers if you run Docker Desktop on Windows.
     docker compose up --build -d --wait
     ```
 
-3. Open [Lending Desk](http://127.0.0.1:8080). Choose **Inventory**, **Loans**,
-   or **Members**. Click the Lending Desk logo to return home.
+3. Open [Lending Desk](http://127.0.0.1:8080). The dashboard shows how many
+   items are available, how many loans are open or overdue, and how many
+   members are borrowing equipment. Overdue loans count toward the open total.
+   Select **Inventory**, **Loans**, or **Members** to open the full register.
+   Click **Dashboard** or the Lending Desk logo to return home.
 
    New databases start empty. Restarting the app preserves your records.
 

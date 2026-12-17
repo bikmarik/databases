@@ -383,7 +383,7 @@ async function change(path: string, method: string, message: string, data?: obje
 }
 
 function remove(path: string, name: string): void {
-  openDialog("Delete record", [node("p", `Delete ${name}? Records with loan history are kept.`)],
+  openDialog("Delete record", [node("p", `Delete ${name}? Equipment and members with loan history can’t be deleted.`)],
     "Delete", () => change(path, "DELETE", "Record deleted."), true);
   cancel.focus();
 }

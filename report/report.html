@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lending Desk | Relational database design and SQL</title>
+<meta name="author" content="Marat Bineman, Maxim Ryabov, Leonid Vdovikin">
+<style>
+  @page { size: A4; margin: 18mm 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { font: 10pt/1.45 Arial, Helvetica, sans-serif; color: #1b2230; margin: 0; }
+  h1 { font-size: 21pt; line-height: 1.2; margin: 0 0 4pt; color: #12306b; }
+  h2 { font-size: 14pt; margin: 0 0 6pt; color: #12306b; border-bottom: 1.5pt solid #2f5fd0; padding-bottom: 3pt; }
+  h3 { font-size: 10.5pt; margin: 10pt 0 3pt; color: #12306b; }
+  p { margin: 0 0 6pt; }
+  section { margin-top: 14pt; }
+  h2, h3 { break-after: avoid; }
+  .byline { color: #4a5568; margin-bottom: 12pt; }
+  .question { border-left: 3pt solid #2f5fd0; background: #f1f5fd; padding: 6pt 9pt; margin: 8pt 0; }
+  table { border-collapse: collapse; width: 100%; margin: 4pt 0 8pt; font-size: 9pt; break-inside: avoid; }
+  th, td { border: 0.6pt solid #c5cedd; padding: 3pt 5pt; text-align: left; vertical-align: top; }
+  th { background: #e8eefb; }
+  pre { font: 8.4pt/1.35 Consolas, "Courier New", monospace; background: #f5f7fb; border: 0.6pt solid #d5dbe6;
+        padding: 5pt 7pt; margin: 3pt 0 7pt; white-space: pre-wrap; }
+  code { font: 8.8pt Consolas, "Courier New", monospace; }
+  figure { margin: 6pt 0 8pt; break-inside: avoid; }
+  figure img { width: 100%; border: 0.6pt solid #c5cedd; }
+  figcaption { font-size: 8.8pt; color: #4a5568; margin-top: 3pt; }
+  .q { break-inside: avoid; }
+  .note { font-size: 9pt; color: #4a5568; }
+  .erd { display: flex; align-items: flex-start; gap: 0; justify-content: space-between; font-size: 9pt; }
+  .erd .box { border: 0.8pt solid #2f5fd0; width: 30%; }
+  .erd .box b { display: block; background: #e8eefb; padding: 3pt 6pt; border-bottom: 0.8pt solid #2f5fd0; }
+  .erd .box div { padding: 1.5pt 6pt; }
+  .erd .link { width: 5%; text-align: center; padding-top: 22pt; font: 8.5pt Consolas, monospace; color: #2f5fd0; }
+  a { color: #2f5fd0; text-decoration: none; }
+  ul { margin: 0 0 6pt; padding-left: 14pt; }
+  li { margin-bottom: 3pt; }
+</style>
+</head>
+<body>
+
+<h1>Relational database design and SQL for Lending Desk</h1>
+<div class="byline">Marat Bineman, Maxim Ryabov, Leonid Vdovikin · Group 245 · 17 December 2026</div>
+
+<p>A student returns a camera. Five minutes later another student asks for it. Staff must see the camera as available,
+and tomorrow they must still be able to find both loans.</p>
+<div class="question"><b>Question.</b> How can a lending desk keep a complete borrowing history while making sure that only
+one person holds each item at a time?</div>
+
+<figure>
+  <img src="dashboard.png" alt="Lending Desk dashboard">
+  <figcaption>Figure 1. The dashboard with the demo data: six items, three loans (two open, one of them overdue)
+  and the database schema.</figcaption>
+</figure>
+
+<h3>Project files</h3>
+<p>Lending Desk is a Go and TypeScript web application on PostgreSQL 18.7. The files are at
+<a href="https://github.com/bikmarik/lending-desk/tree/4d3ed6df2eabf8e45ea8f72fcfb34412aaa045c4">github.com/bikmarik/lending-desk</a>,
+revision 4d3ed6d. Revision eba4991 of <a href="https://github.com/bikmarik/databases/tree/eba49916174660c80846f3ab0940f2464409c012">github.com/bikmarik/databases</a>
+holds the same files.</p>
+<p>The report goes from requirements to the data model and schema, then follows one microphone through queries Q1 to Q11.
+It ends with transaction tests, the use of AI, an independent review and the design trade-offs.</p>
+
+
+<!-- ============================================================ -->
+<section>
+<h2>1. Requirements</h2>
+<p>A local desk lends tagged cameras, microphones and other items. A <b>clerk</b> registers borrowers, checks availability and
+records handovers. A <b>supervisor</b> follows up overdue loans and corrects records. Borrowers are stored as <b>members</b>.
+Staff use the app on their behalf. These roles describe tasks only: the demo has no login.</p>
+
+<table>
+  <tr><th>ID</th><th>Operation</th><th>What the user needs</th><th>SQL</th></tr>
+  <tr><td>F1</td><td>Maintain registers</td><td>Add, find and correct items and members. Tell apart copies and people with the same name.</td><td>Q1–Q4</td></tr>
+  <tr><td>F2</td><td>Check out</td><td>Lend one available item to an existing member, due today or later.</td><td>Q5</td></tr>
+  <tr><td>F3</td><td>Accept a return</td><td>Close the loan once and keep its dates for later questions.</td><td>Q6, Q11</td></tr>
+  <tr><td>F4</td><td>Remove a record</td><td>Delete an unused member or item. Refuse if any loan, even a closed one, refers to it.</td><td>Q7</td></tr>
+  <tr><td>F5</td><td>Manage the queue</td><td>List available items, open loans per member and overdue contacts.</td><td>Q8–Q10</td></tr>
+  <tr><td>F6</td><td>Load examples</td><td>Start empty. Generate sample data on request, asking before replacing existing records.</td><td>Section 7</td></tr>
+</table>
+
+<h3>Operating requirements</h3>
+<ul>
+  <li><b>Consistency.</b> Several browser tabs can submit changes. A competing checkout must fail cleanly. The three registers
+  must show one snapshot of the database, with the same desk date.</li>
+  <li><b>Workload.</b> Staff read the registers between handovers, and each handover changes one loan. Reloading the whole
+  history is fine at course scale. A large desk would need pagination.</li>
+  <li><b>Persistence and access.</b> Records survive restarts, and schema upgrades are versioned. The app is reachable only
+  from the same machine (127.0.0.1, also when run with Docker Compose) because anyone who can reach it can replace the data. Loans do not record which staff member acted.</li>
+</ul>
+
+<!-- ============================================================ -->
+</section>
+<section class="cont">
+<h2>2. Data model</h2>
+<p>Start from a paper register: one card per member, with a repeating list of handovers (braces mark the repeating group).</p>
+<pre>MemberCard(member_id, member_name, email,
+  {loan_id, equipment_id, tag, item_name, category, checked_out_on, due_on, returned_on?})</pre>
+
+<figure>
+<div class="erd">
+  <div class="box"><b>equipment</b><div>PK id</div><div>name</div><div>category</div><div>U tag</div></div>
+  <div class="link">1<br>—<br>0..*</div>
+  <div class="box"><b>loans</b><div>PK id</div><div>FK equipment_id</div><div>FK member_id</div><div>checked_out_on</div><div>due_on</div><div>returned_on?</div></div>
+  <div class="link">0..*<br>—<br>1</div>
+  <div class="box"><b>members</b><div>PK id</div><div>name</div><div>U email</div></div>
+</div>
+<figcaption>Figure 2. Entities and cardinalities. PK primary key, FK foreign key, U unique, ignoring ASCII letter case.
+? marks the only optional column. Each item and each member has zero or more loans; each loan has exactly one of each.</figcaption>
+</figure>
+
+<table>
+  <tr><th style="width:22%">Subject</th><th>Rule</th></tr>
+  <tr><td>Item</td><td>Each tag identifies one physical copy. Two cameras can share a name and category. An item has any number of loans over time, but at most one open loan.</td></tr>
+  <tr><td>Member</td><td>Each email identifies one member. Names may repeat. A member can hold several items at once, or borrow the same item many times.</td></tr>
+  <tr><td>Loan</td><td>Refers to exactly one existing item and one existing member. Due and return dates cannot precede checkout. Only the return date is optional.</td></tr>
+  <tr><td>Lifetime</td><td>Items and members can exist before their first loan. Any loan, even a returned one, blocks deleting its item or member. Loans are never deleted by the app.</td></tr>
+  <tr><td>Status</td><td>A loan is open until returned, and overdue only while open past its due date. An item with no open loan is available.</td></tr>
+</table>
+</section>
+
+<!-- ============================================================ -->
+<section>
+<h2>3. Dependencies and normalization</h2>
+<p>A candidate key must identify a row in <i>every</i> allowed state, not just in the sample data.
+Let E, M and L be the equipment, member and loan IDs, and let f(x) = <code>lower(x COLLATE "C")</code>.</p>
+
+<table>
+  <tr><th>Relation</th><th>Functional dependency</th></tr>
+  <tr><td>equipment</td><td>E → tag, name, category &nbsp;·&nbsp; f(tag) → E</td></tr>
+  <tr><td>members</td><td>M → email, name &nbsp;·&nbsp; f(email) → M</td></tr>
+  <tr><td>loans</td><td>L → E, M, checked_out_on, due_on, returned_on</td></tr>
+  <tr><td>open loans only</td><td>E → L (so the open loan's borrower and dates are fixed by the item)</td></tr>
+</table>
+<p>Raw tags and emails are unique too, because equal strings have equal folded values; PostgreSQL enforces the
+stronger folded rule with expression indexes. A name determines neither an ID nor a category. M does not determine L, because a member can hold two items at once.
+E → L holds only for open loans (<code>returned_on IS NULL</code>); for all loans it would forbid lending an item twice.
+The foreign keys are the inclusion dependencies <code>loans.equipment_id ⊆ equipment.id</code> and
+<code>loans.member_id ⊆ members.id</code>. Both are mandatory.</p>
+
+<h3>Multivalued dependencies</h3>
+<p>In a flat register R(M, member details, loan facts), M → member details gives M ↠ member details, and by complementation
+M ↠ loan facts: the whole loan group stays together, and it stops repeating once member details move to their own table.
+Inside the loan facts, M ↠ E does <i>not</i> hold in the projection (M, E, checkout date), because it would require every
+pairing of a member's items with their dates. If Ava borrows a microphone on Monday and a camera on Friday,
+splitting items and dates into separate lists and joining them back would invent a Friday microphone loan and a Monday
+camera loan. No independent multivalued facts remain in the final tables.</p>
+
+<h3>Anomalies in a flat sheet</h3>
+<p>Suppose every loan row copies the member's email and the item's description:</p>
+<table>
+  <tr><th>Loan</th><th>Member</th><th>Email on sheet</th><th>Item</th><th>Tag</th><th>Out</th></tr>
+  <tr><td>41</td><td>8</td><td>ava@example.test</td><td>2</td><td>AUD-002</td><td>10 Dec</td></tr>
+  <tr><td>57</td><td>8</td><td>ava.new@example.test</td><td>1</td><td>CAM-001</td><td>16 Dec</td></tr>
+</table>
+<ul>
+  <li><b>Update.</b> Member 8 changed email, but only loan 57 was edited. A reminder sent from row 41 goes to the old address, violating M → email.</li>
+  <li><b>Insertion.</b> A new, never-borrowed camera cannot be recorded without inventing a loan.</li>
+  <li><b>Deletion.</b> Deleting a camera's only loan also erases its tag and description.</li>
+</ul>
+
+<h3>Normalization steps</h3>
+<table>
+  <tr><th style="width:16%">Form</th><th>Step</th></tr>
+  <tr><td>1NF</td><td>Unnest the card: one row per handover, scalar values, keyed by loan ID. Names and emails still repeat.</td></tr>
+  <tr><td>2NF</td><td>The only candidate key is the single column L: the item and checkout date can repeat, even on the same day, so they form no key. A single-column key allows no partial dependency. Nothing to split.</td></tr>
+  <tr><td>3NF</td><td>Remove the transitive dependencies L → M → {name, email} and L → E → {tag, name, category}: member details go to <code>members</code>, item details to <code>equipment</code>. <code>loans</code> keeps both IDs and the dates.</td></tr>
+  <tr><td>BCNF, 4NF</td><td>In every final table each determinant of a nontrivial stated FD is a superkey, and no independent multivalued dependency remains. E → L is not an FD of <code>loans</code>; it holds only on open loans and is enforced by a partial unique index. These conclusions assume the rules in section 2.</td></tr>
+</table>
+<p><b>Lossless and dependency-preserving.</b> The first split shares M, the key of <code>members</code>; the second shares E,
+the key of <code>equipment</code>. Each loan joins to exactly one row on each side, so the join rebuilds every original row once.
+Each FD can be enforced inside one table, and the open-loan rule stays in <code>loans</code>. Changing member 8's email
+now changes it for every loan. The schema shows current contacts by design; the email used at checkout would need a
+separate contact history.</p>
+</section>
+
+<!-- ============================================================ -->
+<section>
+<h2>4. Schema</h2>
+<p>Run this script in an empty PostgreSQL database. It is <code>db/schema.sql</code> plus the version table the app checks at
+startup, so the app recognizes the result as schema version 2. Normally the app installs the schema itself.</p>
+<pre>BEGIN;
+CREATE TABLE lendingdesk_schema (version INTEGER PRIMARY KEY);
+
+CREATE TABLE equipment (
+  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  name TEXT NOT NULL CONSTRAINT equipment_name_valid CHECK (
+    length(name) BETWEEN 1 AND 100 AND name !~ '^[[:space:]]|[[:space:]]$|[\r\n]'),
+  category TEXT NOT NULL CONSTRAINT equipment_category_valid CHECK (
+    length(category) BETWEEN 1 AND 60 AND category !~ '^[[:space:]]|[[:space:]]$|[\r\n]'),
+  tag TEXT NOT NULL CONSTRAINT equipment_tag_valid CHECK (
+    length(tag) BETWEEN 1 AND 32 AND tag !~ '^[[:space:]]|[[:space:]]$|[\r\n]')
+);
+CREATE UNIQUE INDEX equipment_unique_tag ON equipment (lower(tag COLLATE "C"));
+
+CREATE TABLE members (
+  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  name TEXT NOT NULL CONSTRAINT members_name_valid CHECK (
+    length(name) BETWEEN 1 AND 100 AND name !~ '^[[:space:]]|[[:space:]]$|[\r\n]'),
+  email TEXT NOT NULL CONSTRAINT members_email_valid CHECK (
+    length(email) BETWEEN 1 AND 254 AND email !~ '^[[:space:]]|[[:space:]]$|[\r\n]')
+);
+CREATE UNIQUE INDEX members_unique_email ON members (lower(email COLLATE "C"));
+
+CREATE TABLE loans (
+  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  equipment_id BIGINT NOT NULL REFERENCES equipment(id) ON DELETE RESTRICT,
+  member_id BIGINT NOT NULL REFERENCES members(id) ON DELETE RESTRICT,
+  checked_out_on DATE NOT NULL DEFAULT CURRENT_DATE
+    CHECK (checked_out_on BETWEEN DATE '0001-01-01' AND DATE '9999-12-31'),
+  due_on DATE NOT NULL,
+  returned_on DATE,
+  CONSTRAINT loan_due_date CHECK (due_on BETWEEN checked_out_on AND DATE '9999-12-31'),
+  CHECK (returned_on BETWEEN checked_out_on AND DATE '9999-12-31')
+);
+CREATE UNIQUE INDEX one_active_loan_per_asset ON loans(equipment_id) WHERE returned_on IS NULL;
+CREATE INDEX loans_by_equipment ON loans(equipment_id);
+CREATE INDEX loans_by_member ON loans(member_id);
+CREATE INDEX active_loans_by_due_date ON loans(due_on) WHERE returned_on IS NULL;
+
+INSERT INTO lendingdesk_schema (version) VALUES (2);
+COMMIT;</pre>
+
+<h3>What the constraints do</h3>
+<ul>
+  <li><b>Text checks</b> reject empty or too-long values, leading or trailing spaces, and line breaks.</li>
+  <li><b>Unique tag and email</b> compare lowercased values under the C collation, so <code>cam-001</code> conflicts with
+  <code>CAM-001</code>. This is ASCII case folding, not full Unicode folding.</li>
+  <li><b>Dates.</b> A due or return date before checkout fails. A missing return passes, because the comparison with NULL
+  is unknown, not false. A late return is allowed.</li>
+  <li><b>ON DELETE RESTRICT</b> keeps loan history: an item or member with any loan cannot be deleted.</li>
+  <li><b>Validation outside SQL.</b> The Go handlers also check email syntax and require positive IDs.
+  Direct SQL imports must check both themselves.</li>
+  <li><b>Upgrades.</b> A version 1 database is upgraded at startup. The new text checks are added as NOT VALID, so old rows
+  that break them must be corrected the next time they are edited.</li>
+</ul>
+
+<table>
+  <tr><th style="width:32%">Index</th><th>Purpose</th></tr>
+  <tr><td>one_active_loan_per_asset</td><td>At most one open loan per item, even when two sessions check out at once. Closed loans are not restricted.</td></tr>
+  <tr><td>loans_by_equipment</td><td>An item's loan history, and the check when deleting an item.</td></tr>
+  <tr><td>loans_by_member</td><td>A member's loans, and the check when deleting a member.</td></tr>
+  <tr><td>active_loans_by_due_date</td><td>A small index for the overdue query. On small tables the planner may still scan.</td></tr>
+</table>
+</section>
+
+<!-- ============================================================ -->
+<section>
+<h2>5. Sample data</h2>
+<p>Load <code>db/demo.sql</code> into the fresh schema. The examples below assume the IDs this loading order assigns.</p>
+<pre>INSERT INTO equipment (name, category, tag) VALUES
+  ('Sony α6400', 'Camera', 'CAM-001'),
+  ('RØDE Wireless GO II', 'Audio', 'AUD-002'),
+  ('Manfrotto Compact Tripod', 'Support', 'SUP-003'),
+  ('Aputure Amaran 60d', 'Lighting', 'LGT-004'),
+  ('Zoom H5 Recorder', 'Audio', 'AUD-005'),
+  ('Epson EB-FH06', 'Projection', 'PRJ-006');
+
+INSERT INTO members (name, email) VALUES
+  ('Ava Patel', 'ava@example.test'),
+  ('Daniel Kim', 'daniel@example.test'),
+  ('Maya Johnson', 'maya@example.test');
+
+INSERT INTO loans (equipment_id, member_id, checked_out_on, due_on, returned_on)
+SELECT equipment.id, members.id, CURRENT_DATE - sample.checkout_days,
+  CURRENT_DATE + sample.due_offset, CURRENT_DATE - sample.return_days
+FROM (VALUES
+  ('AUD-002', 'ava@example.test', 7, -1, NULL::integer),
+  ('LGT-004', 'daniel@example.test', 2, 3, NULL),
+  ('CAM-001', 'maya@example.test', 8, -3, 4)
+) AS sample(tag, email, checkout_days, due_offset, return_days)
+JOIN equipment ON equipment.tag = sample.tag
+JOIN members ON members.email = sample.email;</pre>
+<table>
+  <tr><th>Item</th><th>Borrower</th><th>Due</th><th>State</th></tr>
+  <tr><td>AUD-002</td><td>Ava Patel</td><td>1 day ago</td><td>Open, overdue</td></tr>
+  <tr><td>LGT-004</td><td>Daniel Kim</td><td>in 3 days</td><td>Open</td></tr>
+  <tr><td>CAM-001</td><td>Maya Johnson</td><td>3 days ago</td><td>Returned 4 days ago</td></tr>
+</table>
+<p>Four items are available: the returned camera and three items never borrowed. Run Q1 to Q11 in order on the same day. To see the intermediate state, also run Q8 and Q9 right after Q5.
+On other data, use the IDs the inserts return; IDs can have gaps.</p>
+
+<!-- ============================================================ -->
+</section>
+<section class="cont">
+<h2>6. Queries: a microphone goes out and back</h2>
+<p>The examples use literal values; the Go handlers bind the same statements to parameters. Sam is a spare registration,
+Ava the borrower.</p>
+
+<div class="q"><h3>Q1. Register a member (F1)</h3>
+<pre>INSERT INTO members (name, email) VALUES ('Sam Lee', 'sam@example.test') RETURNING id;   -- 4</pre></div>
+
+<div class="q"><h3>Q2. Add a physical copy (F1)</h3>
+<pre>INSERT INTO equipment (name, category, tag) VALUES ('Field mic', 'Audio', 'AUD-007')
+RETURNING id;   -- 7</pre></div>
+
+<div class="q"><h3>Q3. Find an item by tag, in any case (F1)</h3>
+<pre>SELECT id, name, category, tag FROM equipment WHERE lower(tag COLLATE "C") = 'aud-007';</pre></div>
+
+<div class="q"><h3>Q4. Correct the item's name without changing its identity (F1)</h3>
+<pre>UPDATE equipment SET name = 'Field microphone' WHERE id = 7 RETURNING id, name;</pre></div>
+
+<div class="q"><h3>Q5. Lend item 7 to Ava, due today (F2)</h3>
+<pre>INSERT INTO loans (equipment_id, member_id, due_on) VALUES (7, 1, CURRENT_DATE) RETURNING id;   -- 4</pre></div>
+
+<div class="q"><h3>Q6. Record the return (F3)</h3>
+<p>The guard on <code>returned_on IS NULL</code> makes a repeated click update zero rows and keep the first date.
+<code>GREATEST</code> keeps the return on or after checkout even if a time-zone change moves the desk date back.</p>
+<pre>UPDATE loans SET returned_on = GREATEST(CURRENT_DATE, checked_out_on)
+WHERE id = 4 AND returned_on IS NULL RETURNING id;</pre></div>
+
+<div class="q"><h3>Q7. Delete the unused member (F4)</h3>
+<pre>DELETE FROM members WHERE id = 4 RETURNING id;   -- Sam has no loans, so this succeeds</pre></div>
+
+<p>Now the desk has 7 items, 3 members and 4 loans; 2 loans are open and 1 of them is overdue.</p>
+
+<div class="q"><h3>Q8. Which items can be lent now? (F5)</h3>
+<p>Joining only <i>open</i> loans keeps one row per item, including items never borrowed, and avoids one row per past checkout.</p>
+<pre>SELECT e.tag, e.name,
+       CASE WHEN l.id IS NULL THEN 'Available'
+            WHEN l.due_on &lt; CURRENT_DATE THEN 'Overdue'
+            ELSE 'On loan' END AS status
+FROM equipment e
+LEFT JOIN loans l ON l.equipment_id = e.id AND l.returned_on IS NULL
+ORDER BY e.tag;</pre>
+<p><b>Result.</b> 5 available; AUD-002 overdue; LGT-004 on loan. AUD-007 became available at Q6.</p></div>
+
+<div class="q"><h3>Q9. How many items does each member hold? (F5)</h3>
+<p><code>count(l.id)</code> counts only real loans, so members with none show 0.</p>
+<pre>SELECT m.id, m.name, count(l.id) AS open_count,
+       count(l.id) FILTER (WHERE l.due_on &lt; CURRENT_DATE) AS late
+FROM members m
+LEFT JOIN loans l ON l.member_id = m.id AND l.returned_on IS NULL
+GROUP BY m.id
+ORDER BY open_count DESC, m.id;</pre>
+<p><b>Result.</b> Ava 1 (1 late), Daniel 1 (0 late), Maya 0.</p></div>
+
+<div class="q"><h3>Q10. Who needs a reminder? (F5)</h3>
+<pre>SELECT m.email, e.tag, l.due_on, CURRENT_DATE - l.due_on AS days_late
+FROM loans l
+JOIN members m ON m.id = l.member_id
+JOIN equipment e ON e.id = l.equipment_id
+WHERE l.returned_on IS NULL AND l.due_on &lt; CURRENT_DATE
+ORDER BY l.due_on, l.id;</pre>
+<p><b>Result.</b> One row: ava@example.test, AUD-002, 1 day late. The returned camera is correctly absent.</p></div>
+
+<div class="q"><h3>Q11. History of one item, including returned loans (F3)</h3>
+<pre>SELECT l.id, e.tag, m.name AS borrower, l.checked_out_on, l.due_on, l.returned_on
+FROM loans l
+JOIN equipment e ON e.id = l.equipment_id
+JOIN members m ON m.id = l.member_id
+WHERE e.id = 7
+ORDER BY l.checked_out_on DESC, l.id DESC;</pre>
+<table>
+  <tr><th>Loan</th><th>Item</th><th>Borrower</th><th>Out</th><th>Due</th><th>Returned</th></tr>
+  <tr><td>4</td><td>AUD-007</td><td>Ava Patel</td><td>17 Dec 2026</td><td>17 Dec 2026</td><td>17 Dec 2026</td></tr>
+</table>
+<p class="note">The loan ID breaks ties between same-day loans; dates alone cannot order them.</p></div>
+
+<div class="q"><h3>Failure tests</h3>
+<p>Each test ran separately. The import and reissue tests succeed, so they were rolled back to keep the example results.
+To reproduce the first one after Q7: <code>DELETE FROM members WHERE id = 3;</code></p>
+<table>
+  <tr><th>Attempt</th><th>Result</th></tr>
+  <tr><td>Delete member 3 (Maya: no open loans, one returned loan)</td><td>23001, restrict violation: the returned loan still refers to her.</td></tr>
+  <tr><td>Lend an item that is already out; add tag <code>cam-001</code></td><td>23505 for both: the open-loan index and the case-insensitive tag index.</td></tr>
+  <tr><td>Lend to a member that does not exist</td><td>23503, foreign key violation.</td></tr>
+  <tr><td>Due date before checkout; name with a leading space</td><td>23514, check violation, for both.</td></tr>
+  <tr><td>Check out and return the same day, then return again</td><td>Accepted; the second return updates 0 rows. A new checkout the same day succeeds.</td></tr>
+  <tr><td>Import two overlapping closed loans for CAM-001</td><td>Accepted: the partial index only covers open loans (see section 10).</td></tr>
+</table>
+<p class="note">Run on PostgreSQL 18.7, time zone Europe/Moscow, 17 December 2026.</p></div>
+</section>
+
+<!-- ============================================================ -->
+<section>
+<h2>7. Transactions</h2>
+<p>This test ran after Q11. The availability a clerk sees in the browser can be stale by the time they click <i>Check out</i>.
+The database, not the screen, decides which checkout wins.</p>
+<table>
+  <tr><th style="width:6%">Step</th><th>Session A</th><th>Session B</th></tr>
+  <tr><td>1</td><td>BEGIN; insert an open loan for item 7, member 2, due today.</td><td>Still sees item 7 as available.</td></tr>
+  <tr><td>2</td><td>Wait two seconds without committing.</td><td>Insert an open loan for item 7, member 3. The unique index makes it wait for A.</td></tr>
+  <tr><td>3</td><td>COMMIT.</td><td>Fails with 23505 on <code>one_active_loan_per_asset</code>; the app answers HTTP 409.</td></tr>
+</table>
+<p><b>Result.</b> Exactly one open loan for item 7, held by member 2. Without the partial unique index, a read followed by an unguarded insert would let both clerks act on the old
+availability; with it, the single insert is enough.</p>
+
+<h3>Other transaction boundaries</h3>
+<ul>
+  <li><b>Return.</b> Q6 checks and updates in one statement, so two returns cannot both succeed.</li>
+  <li><b>Dashboard.</b> One read-only REPEATABLE READ transaction reads the date, items, members and loans from the same
+  snapshot. Separate reads could show an item as available while counting its new loan.</li>
+  <li><b>Sample replacement (F6).</b> Lock all three tables with <code>EXCLUSIVE MODE NOWAIT</code>. Check whether records exist;
+  after confirmation, delete loans, then items and members, and insert the new data, all in one commit. Any failure leaves
+  the old data. Because of NOWAIT, a lock conflict fails at once and the rollback releases any locks taken, so it never holds one lock
+  while waiting for another. It retries for up to five seconds; if the tables are still busy, the app answers HTTP 503.</li>
+  <li><b>Schema setup.</b> A transaction-level advisory lock lets only one process install or upgrade the schema. The tables
+  and the version number commit together.</li>
+</ul>
+<p><b>Remaining risk.</b> Two tabs editing the same member: the later save overwrites the earlier one (lost update).
+A revision column checked on save would reject the stale form.</p>
+
+<!-- ============================================================ -->
+</section>
+<section class="cont">
+<h2>8. Use of AI</h2>
+<p>Three exchanges with OpenAI Codex (GPT-6.3 Astra), paraphrased, with what each changed.</p>
+<table>
+  <tr><th style="width:30%">Exchange</th><th>Assessment</th></tr>
+  <tr><td><b>Persistence.</b> Asked to move the app to PostgreSQL 18, Codex reported that it ran in Docker and kept all 12
+  existing records. Follow-up: a new database should start empty, with sample data generated on request.</td>
+  <td>The reply did not say what a <i>new</i> database contains. Clearing data on every start would erase history, so the
+  app now initializes an empty database once and keeps it across restarts.</td></tr>
+  <tr><td><b>Sample data.</b> Asked to drop generated datasets from the repository, Codex removed them and kept the
+  generator with ten themes. Follow-up: put the datasets back next to the generator.</td>
+  <td>The generator assigns items at random, so two runs differ. Fixed SQL examples and a snapshot are kept for
+  repeatable tests; the generator stays for exploring.</td></tr>
+  <tr><td><b>Backend preservation.</b> Asked to sync with GitHub and reapply the new interface without touching the backend,
+  Codex merged ten upstream commits up to eda316c. Follow-up: does the interface include the merged pull request?</td>
+  <td>The goal was to keep the upstream fixes to dates, locking and validation. Comparing eda316c with eba4991 confirmed
+  the Go and database files were unchanged. Which schema version a running database uses needs a separate check.</td></tr>
+</table>
+<p>Codex helped with implementation, analysis, test design and this report. A second model reviewed the design independently
+(section 9).</p>
+</section>
+
+<!-- ============================================================ -->
+<section>
+<h2>9. Independent review</h2>
+<p>In a separate session, GPT-6.2 Sol reviewed the requirements, dependencies, schema, sample data, Go code and Q1–Q10.
+Prompt (paraphrased): <i>find at least three weaknesses in the design; for each, say where it is, what it costs and what
+to do instead</i>, covering entities, dependencies, normalization, constraints, transactions, query correctness and
+performance. The reviewer recommended keeping the three-table schema.</p>
+<table>
+  <tr><th style="width:32%">Finding</th><th>Our response</th></tr>
+  <tr><td>The reports ignored returned loans.</td><td>Added Q11 to show the borrower and dates survive a return. A deletion test confirms a returned loan still protects its member.</td></tr>
+  <tr><td>Concurrent edits can lose updates.</td><td>Agreed (not tested). Documented as the remaining risk in section 7, with a revision column as the fix.</td></tr>
+  <tr><td>The API and the database validate differently.</td><td>Confirmed: a direct SQL insert accepted member ID −1 and the email <code>desk</code> (rolled back). Section 4 lists what imports must check.</td></tr>
+  <tr><td>The normalization argument needed more justification.</td><td>Section 3 now shows the spurious rows from a wrong split, proves the decomposition lossless, and limits E → L to open loans.</td></tr>
+  <tr><td>Full history reloads may get slow; example IDs depend on the data.</td><td>The examples say when to use returned IDs. Pagination is noted for larger desks; no timing data shows a need at this size.</td></tr>
+</table>
+<p><b>Overlapping history.</b> The test in section 6 shows two returned loans for the same item can overlap. A constraint on
+whole days would also reject a legal same-day return and reissue; section 10 explains the choice.</p>
+<p><b>Our assessment.</b> The strongest point was about history: open-loan counts would stay correct even if the app
+discarded every returned loan, and Q11 is what catches that. The review changed the analysis, SQL examples and tests;
+the backend stayed the same.</p>
+
+<!-- ============================================================ -->
+</section>
+<section class="cont">
+<h2>10. Design choices and their costs</h2>
+<table>
+  <tr><th style="width:24%">Choice</th><th>Why</th><th style="width:30%">Cost</th></tr>
+  <tr><td>One item per loan</td><td>A camera can come back before its tripod, with a different due date. Separate loans handle each directly.</td><td>No receipt number to find a whole visit.</td></tr>
+  <tr><td>Numeric IDs as keys, editable tag and email</td><td>Correcting an email or replacing a tag does not touch any loan; joins show the current label.</td><td>A historical label would need its own versioning.</td></tr>
+  <tr><td>Availability computed from open loans</td><td>A status column would need a second update on every checkout and return, and a stored overdue flag goes stale at midnight.</td><td>Each read needs a join.</td></tr>
+  <tr><td>Dates at day precision</td><td>A timestamp range with an exclusion constraint could forbid overlapping history, but the desk records no handover time and allows same-day return and reissue, so rejecting overlapping days would block legal loans.</td><td>Imported history needs its own overlap check.</td></tr>
+</table>
+
+<h3>Sources and verification</h3>
+<p>The CI run on <code>main</code> passed the Go tests against PostgreSQL and the Docker Compose smoke test. The SQL
+examples were checked separately on PostgreSQL 18.7. Files at revision 4d3ed6d:
+<a href="https://github.com/bikmarik/lending-desk/tree/4d3ed6df2eabf8e45ea8f72fcfb34412aaa045c4/db">schema and sample data</a>,
+<a href="https://github.com/bikmarik/lending-desk/blob/4d3ed6df2eabf8e45ea8f72fcfb34412aaa045c4/postgres.go">database transactions</a>,
+<a href="https://github.com/bikmarik/lending-desk/blob/4d3ed6df2eabf8e45ea8f72fcfb34412aaa045c4/main.go">HTTP operations</a>,
+<a href="https://github.com/bikmarik/lending-desk/blob/4d3ed6df2eabf8e45ea8f72fcfb34412aaa045c4/samples.go">dataset replacement</a>,
+<a href="https://github.com/bikmarik/lending-desk/blob/4d3ed6df2eabf8e45ea8f72fcfb34412aaa045c4/main_test.go">integration tests</a> and
+<a href="https://github.com/bikmarik/lending-desk/blob/4d3ed6df2eabf8e45ea8f72fcfb34412aaa045c4/.github/workflows/ci.yml">CI workflow</a>.</p>
+</section>
+
+</body>
+</html>

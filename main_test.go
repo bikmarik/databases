@@ -6,14 +6,18 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 func TestSQLRoutesServeOnlyBundledScriptsAsUTF8Text(t *testing.T) {
@@ -317,6 +321,109 @@ func TestTimezoneDecidesTheDeskDate(t *testing.T) {
 	if invalid, err := openDatabase(ctx, path, "Not/AZone", false); err == nil {
 		invalid.Close()
 		t.Fatal("an unknown time zone was accepted")
+	}
+}
+
+// textConstraints lists the text-column check constraints with NOT VALID removed, so a migrated
+// schema can be compared with a new one.
+func textConstraints(t *testing.T, ctx context.Context, db *database) map[string]string {
+	t.Helper()
+	rows, err := db.QueryContext(ctx, `
+		SELECT conname, replace(pg_get_constraintdef(oid), ' NOT VALID', '')
+		FROM pg_constraint
+		WHERE contype = 'c' AND conrelid IN ('equipment'::regclass, 'members'::regclass)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	result := make(map[string]string)
+	for rows.Next() {
+		var name, definition string
+		if err := rows.Scan(&name, &definition); err != nil {
+			t.Fatal(err)
+		}
+		result[name] = definition
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestSchemaRejectsPaddedOrMultilineText(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	db, err := openDatabase(ctx, postgresTestURL(t, ctx), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, tt := range []struct {
+		query string
+		args  []any
+	}{
+		{"INSERT INTO equipment (name, category, tag) VALUES ($1, $2, $3)", []any{" Kit", "Audio", "PAD-1"}},
+		{"INSERT INTO equipment (name, category, tag) VALUES ($1, $2, $3)", []any{"Kit", "Audio", "PAD-2\t"}},
+		{"INSERT INTO equipment (name, category, tag) VALUES ($1, $2, $3)", []any{"Kit", "Au\ndio", "PAD-3"}},
+		{"INSERT INTO members (name, email) VALUES ($1, $2)", []any{"Ann", " ann@example.test"}},
+		{"INSERT INTO members (name, email) VALUES ($1, $2)", []any{"Ann\r", "ann@example.test"}},
+	} {
+		var problem *pq.Error
+		if _, err := db.ExecContext(ctx, tt.query, tt.args...); !errors.As(err, &problem) || problem.Code != "23514" {
+			t.Errorf("%q was not rejected by a check constraint: %v", tt.args, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO equipment (name, category, tag) VALUES ('Kit', 'Audio', 'OK-1')"); err != nil {
+		t.Fatalf("valid equipment rejected: %v", err)
+	}
+}
+
+func TestSnapshotRestoreMigratesToTheCurrentSchema(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	fresh, err := openDatabase(ctx, postgresTestURL(t, ctx), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	want := textConstraints(t, ctx, fresh)
+
+	path := postgresTestURL(t, ctx)
+	snapshot, err := os.ReadFile("db/snapshot.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("postgres", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.ExecContext(ctx, string(snapshot)); err != nil {
+		t.Fatalf("restore snapshot: %v", err)
+	}
+
+	db, err := openDatabase(ctx, path, "", false)
+	if err != nil {
+		t.Fatalf("open restored snapshot: %v", err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRowContext(ctx, "SELECT MAX(version) FROM lendingdesk_schema").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != schemaVersion {
+		t.Fatalf("restored snapshot is at schema version %d, want %d", version, schemaVersion)
+	}
+	state, err := db.snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Equipment) != 6 || len(state.Members) != 3 || len(state.Loans) != 3 {
+		t.Fatalf("restored records changed: %d items, %d members, %d loans",
+			len(state.Equipment), len(state.Members), len(state.Loans))
+	}
+	if got := textConstraints(t, ctx, db); !reflect.DeepEqual(got, want) {
+		t.Fatalf("migrated constraints differ from a new database:\n got %v\nwant %v", got, want)
 	}
 }
 

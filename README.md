@@ -31,6 +31,10 @@ containers if you run Docker Desktop on Windows.
 The app listens on your machine's loopback interface. The PostgreSQL container
 uses a Unix socket shared with the app.
 
+Lending Desk has no sign-in. Anyone who can reach its port can read, change,
+and replace every record. Keep the published port bound to `127.0.0.1` in
+`compose.yaml`; don't publish it on all interfaces or a shared network.
+
 ### Set the time zone
 
 PostgreSQL decides today's date, which loans are overdue, and the checkout and
@@ -226,6 +230,14 @@ its own schema. Install a C toolchain for the race detector.
 ```sh
 TEST_DATABASE_URL="$DATABASE_URL" go test -race -v ./...
 ```
+
+Without `TEST_DATABASE_URL`, the PostgreSQL tests are skipped and only the
+HTTP tests run. Set `REQUIRE_TEST_DB=1` to make them fail instead.
+
+GitHub Actions runs the same tests against PostgreSQL 18.7 on every pull
+request and every push to the default branch, with `REQUIRE_TEST_DB=1`. It also builds the
+Docker images, starts them with Compose and checks that the app serves a
+generated dataset. See [the workflow](.github/workflows/ci.yml).
 
 ## Get help
 

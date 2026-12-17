@@ -431,6 +431,10 @@ func postgresTestURL(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
+		// CI sets REQUIRE_TEST_DB so the integration tests can't pass by skipping.
+		if os.Getenv("REQUIRE_TEST_DB") != "" {
+			t.Fatal("REQUIRE_TEST_DB is set but TEST_DATABASE_URL is empty")
+		}
 		t.Skip("set TEST_DATABASE_URL to run PostgreSQL integration tests")
 	}
 	target, err := url.Parse(dsn)

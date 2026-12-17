@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     # The repository's default branch.
-    branches: [slave-owner]
+    branches: [main]
   pull_request:
 
 permissions:

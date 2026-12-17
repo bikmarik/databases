@@ -47,6 +47,29 @@ func TestSQLRoutesServeOnlyBundledScriptsAsUTF8Text(t *testing.T) {
 	}
 }
 
+func TestAllowedHostAcceptsOnlyLoopbackNamesForTheBoundPort(t *testing.T) {
+	for _, tt := range []struct {
+		host string
+		port int
+		want bool
+	}{
+		{"127.0.0.1:8080", 8080, true},
+		{"localhost:8080", 8080, true},
+		{"127.0.0.1:8081", 8080, false},
+		{"example.test:8080", 8080, false},
+		// Browsers omit the default port from the Host header.
+		{"127.0.0.1", 80, true},
+		{"localhost", 80, true},
+		{"127.0.0.1:80", 80, true},
+		{"127.0.0.1", 8080, false},
+		{"example.test", 80, false},
+	} {
+		if got := allowedHost(tt.host, tt.port); got != tt.want {
+			t.Errorf("allowedHost(%q, %d) = %v, want %v", tt.host, tt.port, got, tt.want)
+		}
+	}
+}
+
 func TestHomepageDisplaysSchemaImageWithoutSchemaLink(t *testing.T) {
 	handler := (&database{}).routes()
 	page := httptest.NewRecorder()

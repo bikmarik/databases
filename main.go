@@ -290,6 +290,16 @@ func run(port int, demo bool) error {
 	return serve(port, db.routes())
 }
 
+// allowedHost accepts only loopback names for the bound port, which blocks DNS rebinding.
+func allowedHost(host string, port int) bool {
+	suffix := ":" + strconv.Itoa(port)
+	if host == "127.0.0.1"+suffix || host == "localhost"+suffix {
+		return true
+	}
+	// Browsers omit the default HTTP port from the Host header.
+	return port == 80 && (host == "127.0.0.1" || host == "localhost")
+}
+
 // serve listens on loopback or the container interface and accepts only local host names.
 func serve(port int, routes http.Handler) error {
 	host := "127.0.0.1"
@@ -303,16 +313,15 @@ func serve(port int, routes http.Handler) error {
 	}
 	defer listener.Close()
 
-	boundPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	addr := net.JoinHostPort("127.0.0.1", boundPort)
-	localhost := net.JoinHostPort("localhost", boundPort)
+	boundPort := listener.Addr().(*net.TCPAddr).Port
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(boundPort))
 	server := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Host != addr && r.Host != localhost {
+			if !allowedHost(r.Host, boundPort) {
 				http.Error(w, "Invalid host", http.StatusBadRequest)
 				return
 			}

@@ -31,6 +31,22 @@ containers if you run Docker Desktop on Windows.
 The app listens on your machine's loopback interface. The PostgreSQL container
 uses a Unix socket shared with the app.
 
+### Set the time zone
+
+PostgreSQL decides today's date, which loans are overdue, and the checkout and
+return dates. The containers run in UTC, so outside UTC the desk can show
+yesterday's or tomorrow's date for part of the day. To use your own zone, add
+its [IANA name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)
+to an `.env` file in the project directory and restart the app.
+
+```sh
+LENDING_TIMEZONE=Europe/Moscow
+```
+
+The app refuses to start if PostgreSQL doesn't recognize the zone. Without
+Docker, set `LENDING_TIMEZONE` in the environment before `go run .`. Don't
+use `PGTZ` for this: the Go driver reads it but never sends it to the server.
+
 ## Generate a sample dataset
 
 Click **Generate dataset** at the bottom of any screen. The app picks one

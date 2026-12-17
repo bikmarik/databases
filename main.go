@@ -283,7 +283,7 @@ func run(port int, demo bool) error {
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	db, err := openDatabase(ctx, dsn, demo)
+	db, err := openDatabase(ctx, dsn, os.Getenv("LENDING_TIMEZONE"), demo)
 	cancel()
 	if err != nil {
 		return fmt.Errorf("open PostgreSQL database: %w", err)

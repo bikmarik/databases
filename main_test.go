@@ -130,7 +130,7 @@ func TestDeskWorkflow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	path := postgresTestURL(t, ctx)
-	db, err := openDatabase(ctx, path, true)
+	db, err := openDatabase(ctx, path, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestDeskWorkflow(t *testing.T) {
 	}
 
 	// Open a second connection so the constraint is tested across independent writers.
-	other, err := openDatabase(ctx, path, false)
+	other, err := openDatabase(ctx, path, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestDeskWorkflow(t *testing.T) {
 	tempMember := create("/api/members", `{"name":"Temporary","email":"temp@example.test"}`)
 	expect(200, "DELETE", fmt.Sprintf("/api/members/%d", tempMember), "")
 
-	reopened, err := openDatabase(ctx, path, true)
+	reopened, err := openDatabase(ctx, path, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +273,50 @@ func TestDeskWorkflow(t *testing.T) {
 		if record.ID == loanID && (record.Member != "Test Updated" || record.Status != "Returned") {
 			t.Fatalf("unexpected saved loan: %+v", record)
 		}
+	}
+}
+
+func TestTimezoneDecidesTheDeskDate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	path := postgresTestURL(t, ctx)
+	// These zones are 26 hours apart, so their dates differ at every moment.
+	ahead, err := openDatabase(ctx, path, "Pacific/Kiritimati", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ahead.Close()
+	behind, err := openDatabase(ctx, path, "Etc/GMT+12", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer behind.Close()
+
+	if _, err := ahead.ExecContext(ctx, `
+		WITH item AS (INSERT INTO equipment (name, category, tag) VALUES ('Kit', 'Audio', 'TZ-1') RETURNING id),
+		     person AS (INSERT INTO members (name, email) VALUES ('Ann', 'ann@example.test') RETURNING id)
+		INSERT INTO loans (equipment_id, member_id, due_on)
+		SELECT item.id, person.id, CURRENT_DATE FROM item, person`); err != nil {
+		t.Fatal(err)
+	}
+	early, err := ahead.snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := behind.snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if early.Today <= late.Today {
+		t.Fatalf("UTC+14 date %s is not after UTC-12 date %s", early.Today, late.Today)
+	}
+	if got := early.Loans[0].CheckedOutOn; got != early.Today {
+		t.Fatalf("checkout dated %s, want the configured zone's date %s", got, early.Today)
+	}
+
+	if invalid, err := openDatabase(ctx, path, "Not/AZone", false); err == nil {
+		invalid.Close()
+		t.Fatal("an unknown time zone was accepted")
 	}
 }
 

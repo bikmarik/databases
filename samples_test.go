@@ -15,7 +15,7 @@ import (
 func TestNewDeskStartsEmptyAndEachSampleReplacesAllThreeRegisters(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	db, err := openDatabase(ctx, postgresTestURL(t, ctx), false)
+	db, err := openDatabase(ctx, postgresTestURL(t, ctx), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestNewDeskStartsEmptyAndEachSampleReplacesAllThreeRegisters(t *testing.T) 
 func TestGenerateDatasetRequiresConfirmationAndRollsBackInvalidReplacement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	db, err := openDatabase(ctx, postgresTestURL(t, ctx), false)
+	db, err := openDatabase(ctx, postgresTestURL(t, ctx), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

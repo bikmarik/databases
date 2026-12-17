@@ -6,7 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 )
 
 //go:embed db/schema.sql
@@ -16,11 +16,26 @@ type database struct {
 	*sql.DB
 }
 
-func openDatabase(ctx context.Context, dsn string, demo bool) (*database, error) {
-	conn, err := sql.Open("postgres", dsn)
+// openDatabase connects and prepares the schema. A non-empty timezone (an IANA name such as
+// Europe/Moscow) sets the session zone on every connection, which decides CURRENT_DATE and
+// so today's date, overdue status and loan dates; empty keeps the server's setting.
+func openDatabase(ctx context.Context, dsn, timezone string, demo bool) (*database, error) {
+	config, err := pq.NewConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
+	if timezone != "" {
+		if config.Runtime == nil {
+			config.Runtime = make(map[string]string)
+		}
+		// Sent in the startup packet, so PostgreSQL rejects an unknown zone at connect time.
+		config.Runtime["TimeZone"] = timezone
+	}
+	connector, err := pq.NewConnectorConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	conn := sql.OpenDB(connector)
 	conn.SetMaxOpenConns(8)
 
 	if err := initializeDatabase(ctx, conn, demo); err != nil {

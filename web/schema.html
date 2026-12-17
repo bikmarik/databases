@@ -25,7 +25,15 @@
     <h1>Database schema</h1>
     <p>Each loan connects one item to one member. Both can appear in many loans over time.</p>
 
-    <img class="schema-image" src="/schema.svg" alt="Database schema. Each loan references one item and one member. Each item and member can have zero or more loans.">
+    <!-- Use the live vector document for text rendering and keep an image fallback. -->
+    <object class="schema-image" type="image/svg+xml" data="/schema.svg" role="img" aria-label="Database schema. Each loan references one item and one member. Each item and member can have zero or more loans." tabindex="-1">
+      <img src="/schema.svg" alt="Database schema. Each loan references one item and one member. Each item and member can have zero or more loans.">
+    </object>
+    <dl class="schema-legend" aria-label="Database notation">
+      <div><dt>PK</dt><dd>Primary key</dd></div>
+      <div><dt>FK</dt><dd>Foreign key</dd></div>
+      <div><dt>0..*</dt><dd>Zero or more</dd></div>
+    </dl>
 
     <!-- Explain the business rules that aren't visible in the relationships. -->
     <p>A loan stays open while <code>returned_on</code> is null. A unique index allows only one open loan per item.

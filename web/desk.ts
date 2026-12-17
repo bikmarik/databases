@@ -116,15 +116,32 @@ function showNotice(message = "", error = false): void {
   notice.hidden = !message;
 }
 
-/** Reload the registers and home date, clearing stale data before reporting a failure. */
-async function refresh(): Promise<void> {
+/** Counts reloads so a slow, older response cannot overwrite a newer one. */
+let latestRefresh = 0;
+/** The newest reload, which superseded reloads settle with instead of their own result. */
+let newestRefresh: Promise<void> = Promise.resolve();
+
+/** Reload the registers and home date, settling with the outcome of the newest reload. */
+function refresh(): Promise<void> {
+  const current = ++latestRefresh;
+  // loadDesk pauses at its first await, so this assignment always precedes any superseded check.
+  newestRefresh = loadDesk(current);
+  return newestRefresh;
+}
+
+/** Apply one /api/desk response unless a newer reload has started, clearing stale data on failure. */
+async function loadDesk(current: number): Promise<void> {
   try {
-    state = await request<Desk>("/api/desk");
+    const loaded = await request<Desk>("/api/desk");
+    if (current !== latestRefresh) return newestRefresh;
+    state = loaded;
     deskDate.dateTime = state.today;
     deskDate.textContent = displayDate(state.today);
     inventoryFilters(state.equipment);
     loadFailed = false;
   } catch (error) {
+    // A newer reload owns the view; settle with its result instead.
+    if (current !== latestRefresh) return newestRefresh;
     state = undefined;
     deskDate.removeAttribute("datetime");
     deskDate.textContent = "";
@@ -132,7 +149,7 @@ async function refresh(): Promise<void> {
     showNotice(`Could not load the lending desk. ${errorMessage(error)}`, true);
     throw error;
   } finally {
-    render();
+    if (current === latestRefresh) render();
   }
 }
 
